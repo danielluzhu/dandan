@@ -91,6 +91,16 @@ function photoExists(f) {
 }
 
 const json = (body, status = 200) => Response.json(body, { status });
+
+// A file on disk with Cache-Control and an ETag, answering 304 when the browser already has it.
+async function serveFile(req, path, cache, type) {
+  const file = Bun.file(path);
+  if (!(await file.exists())) return new Response("Not found", { status: 404 });
+  const etag = `W/"${file.size.toString(36)}-${Math.floor(file.lastModified).toString(36)}"`;
+  const headers = { "Cache-Control": cache, ETag: etag, "Content-Type": type || file.type };
+  if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
+  return new Response(file, { headers });
+}
 // A file name from the URL; a malformed %-escape (e.g. "%E0%A4%A") is just a missing file, not a crash.
 function fileParam(pathname, prefix) {
   try { return decodeURIComponent(pathname.slice(prefix.length)); } catch { return ""; }
@@ -157,22 +167,19 @@ Bun.serve({
       return new Response(Bun.file(PAGE), { headers: { "Content-Type": "text/html; charset=utf-8" } });
 
     if (ICONS[pathname])
-      return new Response(Bun.file(new URL("." + pathname, import.meta.url).pathname), {
-        headers: { "Content-Type": ICONS[pathname], "Cache-Control": "public, max-age=86400" },
-      });
+      return serveFile(req, new URL("." + pathname, import.meta.url).pathname, "public, max-age=86400", ICONS[pathname]);
 
     if (pathname.startsWith("/photos/")) {
       const f = fileParam(pathname, "/photos/");
       if (!PHOTO_RE.test(f)) return new Response("Not found", { status: 404 });
-      const file = Bun.file(PHOTO_DIR + f);
-      return (await file.exists()) ? new Response(file) : new Response("Not found", { status: 404 });
+      return serveFile(req, PHOTO_DIR + f, "public, max-age=86400");
     }
 
     if (pathname.startsWith("/uploads/")) {
       const f = fileParam(pathname, "/uploads/");
       if (!UPLOAD_RE.test(f)) return new Response("Not found", { status: 404 });
-      const file = Bun.file(UPLOAD_DIR + f);
-      return (await file.exists()) ? new Response(file, { headers: { "Content-Type": "image/jpeg" } }) : new Response("Not found", { status: 404 });
+      // Upload names are random and never reused, so the bytes behind one never change.
+      return serveFile(req, UPLOAD_DIR + f, "public, max-age=31536000, immutable", "image/jpeg");
     }
 
     if (pathname === "/api/state" && req.method === "GET") return json(state());
