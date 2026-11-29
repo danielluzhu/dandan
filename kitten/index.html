@@ -263,6 +263,11 @@ ol.steps li::before{content:counter(step);position:absolute;left:.8rem;top:.7rem
 .fact .k,.care-steps .k,.kcard .likes .k{font-weight:800}
 .btn{font-weight:800}
 details.more summary{font-weight:800}
+/* Ask a question (only when AI is on). */
+.ask-row{margin-top:1rem;display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .75rem}
+.qa{display:grid;gap:.35rem}
+.qa .q{font-weight:700}
+.qa .a{margin:0;white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:.6rem .75rem;line-height:1.5}
 </style>
 <div id="app"></div>
 <script id="state" type="application/json">{"trip":{"start":"2026-10-24","end":"2026-11-12"},"owners":"Dan and Ellie","contact":{"phone":"","email":"","other":""},"kittens":["Soniu 소牛","Mimi 咪咪","Cookoo 哭哭"],"bios":{"soniu":{"looks":"Long hair, whitest. Purrs like a Lambo.","likes":["climbing","being held","purring"]},"mimi":{"looks":"Blueberry eyes, small face. Hunts like a tiger.","likes":["hunting","eating"],"tip":"Still learning not to nibble hands. If she does, ignore her for a few seconds and then play with her with a toy (nibbling is a sign of an under-stimulated hunter). 🐯"},"cookoo":{"looks":"Three legs, black spot on chin. Cries like a chicken.","likes":["being held","crying"]}},"notes":"","care":[{"icon":"🥫","title":"Wet food","device":"Friskies (cans)","photo":"care-wetfood.jpg","photoPos":"50% 50%","credit":"Photo: Open Pet Food Facts, CC BY-SA","rows":[["How much","1 can daily, shared by all three"]],"steps":["Spoon the whole can onto one plate for all three.","Put the empty can in the trash bins outside.","When they're done, wash the plate and spoon: kitchen sink if chunks are left, otherwise the upstairs bathroom sink."],"tasks":[{"id":"wetfood","label":"Give wet food","every":1}],"note":"Never put cans or scraps in indoor trash: it attracts ants."},{"icon":"🍽️","title":"Food","device":"Auto feeder","photoPos":"50% 12%","rows":[["Feeding schedule",[["9am","3 portions"],["1pm","2 portions"],["5pm","3 portions"],["9pm","2 portions"]]]],"steps":[],"tasks":[{"id":"feeder","label":"Refill the feeder","when":"Every 3 weeks","every":21}]},{"icon":"💧","title":"Water","device":"Fountain: PETKIT Eversweet Max 2","rows":[["Top up","When the light flashes red or it's below half (lift the lid to check)"]],"steps":["Lift off the control module (the top). Keep it dry.","Unlatch and remove the steel tray, then the lid and filter holder.","Fill with fresh water to MAX.","Replace the lid and filter holder; slot the tray under the outlet and latch it.","Push the control module back on. The red lights go off."],"note":"Never rinse or soak the control module. Flashing red status light means low battery: tell Dan.","tasks":[{"id":"water","label":"Replace the water","when":"Weekly: empty, rinse, refill","every":7}]},{"icon":"💩","title":"Litter","device":"Litter box: PETKIT Purobot Max Pro 2","rows":[],"steps":["Press the latch right to open the front bin door.","Pull the drawstring closed. Slide the bin out; lift out the bag.","New bag (PETKIT only): lay it flat, fold on the dashed line, drawstring through the Y-slot, lid on.","Slide the bin in; close the door."],"note":"To add litter: press Menu to “Maintenance Mode”, then OK. Pour to MAX, press OK, then double-press OK to level. Never press “Empty cat litter”: it dumps everything.","tasks":[{"id":"bin","label":"Empty bin when “Waste bin full”","when":"Every 4–6 days","every":4,"fullSince":"2026-10-26"},{"id":"litter","label":"Add litter when “Cat litter low”"}],"video":{"url":"https://www.youtube.com/watch?v=MdmPtMe5lPM","label":"Watch: putting in a new bag (PETKIT video)"}}],"handling":[{"icon":"🤲","title":"Holding","items":["Let her come to you. Offer a hand to sniff and pet her first.","One hand under her chest behind the front legs, the other under her bottom. Never lift by the scruff, legs or tail.","Hold her close to your chest. Sitting down is safest in case she jumps.","Ease her down gently, especially 3-legged Cookoo.","Kitty not in the mood? Set her down gently. Don't drop her."],"note":"They all like being held, especially Soniu and Cookoo, but it depends on their mood. Sometimes they'd rather hunt.","ordered":true},{"icon":"🪶","title":"Playing","items":["Use a wand or toy, never hands or feet, so they don't learn to bite hands.","Move it like prey: drag it along the floor, away from her, behind things. Let her catch it often.","One kitten at a time (independent time matters!); the other two wait in the closet.","End with a catch. Put string and wand toys away after: they can swallow string."],"note":"They all love hunting. If she nibbles (especially Mimi, sometimes Soniu), stop and ignore her for a few seconds. Nibbling means she's in hunting mode and needs more play.","ordered":true}]}</script>
@@ -287,6 +292,8 @@ var photoSlot = '';        // where the file picker's photos go: '' for the gall
 var galleryOpen = false;   // the page re-renders often, so remember whether the gallery is expanded
 var careOpen = {};         // ...and which care cards have their how-to open, by title
 var histOpen = {};         // ...and which chore histories are expanded, by task id
+var AI = false;             // whether Claude helpers are on (the server has an API key)
+var askLog = [];           // this visit's questions to Claude and its answers: {q, a}
 var visitor = {name:'', time:'Flexible'};
 try { var v = JSON.parse(localStorage.getItem('kitten-visitor') || 'null'); if (v && v.name) visitor = {name: v.name, time: v.time || 'Flexible'}; } catch(e){}
 
@@ -426,7 +433,7 @@ function render(){
         (c.video && /^https:\/\//.test(c.video.url) ? '<p class="care-video"><a href="' + esc(c.video.url) + '" target="_blank" rel="noopener">▶ ' + esc(c.video.label) + '</a></p>' : '') +
         (c.note ? '<p class="care-note">' + esc(c.note) + '</p>' : '') + '</details></div>');
     });
-    h.push('</div></section>');
+    h.push('</div>' + (AI ? '<p class="ask-row"><button class="btn small ghost" id="askOpen">💬 Ask a question</button><span class="ro">Answers come from this page\'s instructions.</span></p>' : '') + '</section>');
   }
 
   h.push('<section id="schedule"><h2>Schedule</h2>');
@@ -567,6 +574,32 @@ function postComment(){
     .catch(function(){ btn.disabled = false; btn.textContent = replyTo ? 'Reply' : 'Post'; toast('Could not post. Try again.'); });
 }
 
+// ---- ask Claude, answered only from the instructions on this page ----
+function askHtml(){
+  return '<h3>Ask about the kittens</h3><p class="ro">Answers come only from the care instructions on this page. Anything urgent: message ' + esc(S.owners || 'the owners') + '.</p>' +
+    askLog.map(function(x){ return '<div class="qa"><span class="q">' + esc(x.q) + '</span><p class="a">' + esc(x.a) + '</p></div>'; }).join('') +
+    '<div class="field"><label for="q_text">' + (askLog.length ? 'Anything else?' : 'Your question') + '</label><textarea id="q_text" maxlength="500" rows="2" placeholder="e.g. How often does the water need changing?"></textarea></div>' +
+    '<div class="actions"><button class="btn ghost" id="m_cancel">Close</button><button class="btn" id="q_ask">Ask</button></div>';
+}
+function askQuestion(){
+  var box = document.getElementById('q_text'), btn = document.getElementById('q_ask'), q = box.value.trim();
+  if (!q) { box.focus(); toast('Type a question first'); return; }
+  btn.disabled = true; btn.textContent = 'Thinking…';
+  fetch('api/ask', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question: q, history: askLog})})
+    .then(function(r){ return r.json().then(function(j){ return {ok: r.ok, j: j}; }); })
+    .then(function(res){
+      if (!res.ok) throw new Error(res.j && res.j.error);
+      askLog.push({q: q, a: res.j.answer});
+      if (!modal) return;
+      var card = modal.firstChild; card.innerHTML = askHtml(); card.scrollTop = card.scrollHeight;
+      document.getElementById('q_text').focus();
+    })
+    .catch(function(e){
+      btn.disabled = false; btn.textContent = 'Ask';
+      toast(e.message === 'ai_limit' ? 'That\'s all the questions for today. Message ' + firstOwner() + ' instead.' : 'Could not get an answer. Try again.');
+    });
+}
+
 function choreForm(id){
   var t = choreTask(id); if (!t) return;
   editing = t;
@@ -578,7 +611,7 @@ function choreForm(id){
 }
 
 // ---- shared reservation list, kept by the server ----
-function applyServer(st){ RES = st.reservations || []; TIMES = st.times || TIMES; PHOTOS = st.photos || PHOTOS; UPLOADS = st.uploads || UPLOADS; CHORES = st.chores || CHORES; COMMENTS = st.comments || COMMENTS; }
+function applyServer(st){ RES = st.reservations || []; TIMES = st.times || TIMES; PHOTOS = st.photos || PHOTOS; UPLOADS = st.uploads || UPLOADS; CHORES = st.chores || CHORES; COMMENTS = st.comments || COMMENTS; AI = !!st.ai; }
 function loadState(){
   return fetch('api/state').then(function(r){ return r.json(); }).then(function(st){ applyServer(st); if (!modal) render(); }).catch(function(){});
 }
@@ -631,6 +664,8 @@ app.addEventListener('click', function(ev){
       .then(function(st){ applyServer(st); render(); toast('Removed'); }, function(){ toast('Could not remove. Try again.'); });
     return;
   }
+  if (id === 'askOpen') { openModal(askHtml()); return; }
+  if (id === 'q_ask') { askQuestion(); return; }
   if (id === 'clearSel') { sel = {}; render(); }
   else if (id === 'reserve') reserveForm();
   else if (id === 'm_cancel') closeModal();
@@ -683,7 +718,11 @@ app.addEventListener('toggle', function(ev){
   var care = ev.target.getAttribute && ev.target.getAttribute('data-care'); if (care) careOpen[care] = ev.target.open;
   var hist = ev.target.getAttribute && ev.target.getAttribute('data-hist'); if (hist) histOpen[hist] = ev.target.open;
 }, true);
-document.addEventListener('keydown', function(ev){ if (ev.key === 'Escape' && modal) closeModal(); });
+document.addEventListener('keydown', function(ev){
+  if (ev.key === 'Escape' && modal) closeModal();
+  // Enter asks; Shift+Enter starts a new line.
+  if (ev.key === 'Enter' && !ev.shiftKey && ev.target.id === 'q_text') { ev.preventDefault(); var b = document.getElementById('q_ask'); if (b && !b.disabled) askQuestion(); }
+});
 
 // The server puts the current state into the page; fetch it only if that's missing.
 var pre = document.getElementById('server-state');

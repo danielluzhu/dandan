@@ -1,5 +1,6 @@
 // Kitten sitting sign-up: the page, its photos, and a shared reservation list anyone can edit.
 import { Database } from "bun:sqlite";
+import { aiEnabled, ask, aiErrorResponse } from "../lib/claude.js";
 import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 
 const PORT = Number(process.env.KITTEN_PORT || 3333);
@@ -54,6 +55,13 @@ db.run(`CREATE TABLE IF NOT EXISTS comments (
   name TEXT NOT NULL,
   body TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
+// AI calls per visitor per day (San Francisco date), so a public page can't run up the bill.
+db.run(`CREATE TABLE IF NOT EXISTS ai_usage (
+  day TEXT NOT NULL,
+  ip TEXT NOT NULL,
+  n INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, ip)
 )`);
 // The first version allowed one sitter per day in `claims`; carry those over once.
 if (db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'claims'").get()) {
@@ -127,6 +135,50 @@ function dropVariants(f) {
   try { for (const v of readdirSync(VARIANT_DIR)) if (v.startsWith(base)) rmSync(VARIANT_DIR + v, { force: true }); } catch {}
 }
 
+// ---- AI helpers (hidden on the page until ANTHROPIC_API_KEY is in /workspace/.env) ----
+const AI_PER_IP = 30, AI_PER_DAY = 300;
+// The visitor's address: the proxy in front of this server appends it to X-Forwarded-For.
+function clientIP(req, server) {
+  const fwd = (req.headers.get("x-forwarded-for") || "").split(",").map((x) => x.trim()).filter(Boolean);
+  return fwd.at(-1) || server.requestIP(req)?.address || "unknown";
+}
+// Counts one AI call against today's caps; false once this visitor (or everyone together) is out.
+function aiAllowed(ip) {
+  const day = todaySF();
+  return db.transaction(() => {
+    const total = db.query("SELECT coalesce(sum(n), 0) AS t FROM ai_usage WHERE day = ?").get(day).t;
+    const mine = db.query("SELECT n FROM ai_usage WHERE day = ? AND ip = ?").get(day, ip)?.n ?? 0;
+    if (total >= AI_PER_DAY || mine >= AI_PER_IP) return false;
+    db.query(`INSERT INTO ai_usage (day, ip, n) VALUES (?, ?, 1)
+      ON CONFLICT (day, ip) DO UPDATE SET n = n + 1`).run(day, ip);
+    return true;
+  })();
+}
+// The care instructions on the page (the JSON in index.html), minus contact details, plus how
+// recently each chore was signed off. Long digit runs are dropped in case a code ever lands in a note.
+async function careBrief() {
+  const html = await Bun.file(PAGE).text();
+  const m = /<script id="state" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+  const page = m ? JSON.parse(m[1]) : {};
+  const { contact, ...rest } = page;
+  const last = {};
+  for (const c of db.query("SELECT task, max(date) AS date FROM chores GROUP BY task").all()) last[c.task] = c.date;
+  const brief = {
+    ...rest,
+    visit: [
+      "A visit is 20-30 minutes.",
+      "Wet food: one can a day, shared by all three.",
+      "Check the feeder, fountain and litter box; refill or empty as needed, and tap Done on the page.",
+      "5 minutes with each kitty: play and pets. Gently touch her belly and paws. The others can wait in the closet if needed.",
+      "Make sure everyone is comfortable in the room. Scan the bedroom for anything knocked over or risky. Lock up; key back in the lockbox.",
+      "The vacuum is at the foot of the stairs. The bedroom camera records while the owners are away.",
+    ],
+    choresLastSignedOff: last,
+    todayInSanFrancisco: todaySF(),
+  };
+  return JSON.stringify(brief, null, 1).replace(/\d[\d\s-]{4,}\d/g, (x) => (/^\d{4}-\d{2}-\d{2}$/.test(x) ? x : "[number removed]"));
+}
+
 // The page and the JSON API change with every edit, so the browser revalidates each time
 // (cheap: a 304 when nothing changed) and gets the body gzipped, roughly a quarter of the size.
 async function finish(req, res) {
@@ -162,7 +214,7 @@ function state() {
   const uploads = db.query("SELECT id, file, name, slot FROM photos ORDER BY id").all();
   const chores = db.query("SELECT id, task, date, name FROM chores ORDER BY date DESC, id DESC").all();
   const comments = db.query("SELECT id, photo, parent, name, body, created_at FROM comments ORDER BY id").all();
-  return { reservations, times: TIMES, photos, uploads, chores, comments };
+  return { reservations, times: TIMES, photos, uploads, chores, comments, ai: aiEnabled() };
 }
 
 // Validates a reservation body; returns { name, time } or an error code.
@@ -210,10 +262,10 @@ async function savePhoto(file) {
 Bun.serve({
   port: PORT,
   maxRequestBodySize: 10 * MAX_PHOTO_BYTES,
-  async fetch(req) { return finish(req, await route(req)); },
+  async fetch(req, server) { return finish(req, await route(req, server)); },
 });
 
-async function route(req) {
+async function route(req, server) {
   const url = new URL(req.url), { pathname } = url;
 
   // The page arrives with the current state inside, so photos and sign-ups show on first paint
@@ -276,6 +328,37 @@ async function route(req) {
       db.query("DELETE FROM comments WHERE photo = ?").run(row.file);
     }
     return json(state());
+  }
+
+  // A sitter's question, answered only from the care instructions on this page.
+  if (pathname === "/api/ask" && req.method === "POST") {
+    if (!aiEnabled()) return json({ error: "ai_off" }, 503);
+    const b = await req.json().catch(() => ({}));
+    const question = String(b.question ?? "").trim().slice(0, 500);
+    if (!question) return json({ error: "question_required" }, 400);
+    // Earlier turns of this conversation, so "and how often?" makes sense.
+    const history = (Array.isArray(b.history) ? b.history : []).slice(-3)
+      .filter((t) => t && typeof t.q === "string" && typeof t.a === "string")
+      .flatMap((t) => [{ role: "user", content: t.q.slice(0, 500) }, { role: "assistant", content: t.a.slice(0, 1500) }]);
+    if (!aiAllowed(clientIP(req, server))) return json({ error: "ai_limit" }, 429);
+    try {
+      const answer = await ask({
+        system: `You help pet sitters looking after three kittens while their owners are away. Answer ONLY from the care instructions below; they are everything the owners wrote down.
+- Be brief and warm: one to four short sentences, or a few numbered steps when it's a how-to. Plain text, no markdown headings or bold.
+- If the instructions don't cover it, say so plainly and suggest asking the owners. Never guess at amounts, products or medical advice.
+- If a kitten seems hurt, sick, not eating, vomiting, or missing, say to contact the owners right away.
+- Dates are YYYY-MM-DD in San Francisco time; "choresLastSignedOff" says when each recurring task was last done.
+
+<care_instructions>
+${await careBrief()}
+</care_instructions>`,
+        messages: [...history, { role: "user", content: question }],
+        maxTokens: 1500,
+      });
+      return json({ answer });
+    } catch (err) {
+      return aiErrorResponse(err);
+    }
   }
 
   // Comment on a photo, or reply to a comment on it; anyone can remove a comment (and its replies).
