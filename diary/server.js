@@ -206,6 +206,7 @@ function syncTodos(date, link, today) {
 
 // New to-dos are due `today` (the page's, in your time zone) unless the line says otherwise.
 async function syncOnce(date, link, today) {
+  const day = DATE_RE.test(today || "") ? today : undefined;
   const found = dayTodos(date);
   const links = db.query("SELECT * FROM links WHERE date = ?").all(date);
   const byKey = new Map(links.map((l) => [l.key, l]));
@@ -229,7 +230,8 @@ async function syncOnce(date, link, today) {
           l = db.query("INSERT INTO links (date, key, todo_id) VALUES (?, ?, ?) RETURNING *").get(date, f.key, items[0].todo.id);
         }
       }
-      if (f.done) await todoApi("PATCH", `todos/${l.todo_id}`, { done: true }).catch((e) => { if (e.status !== 404) throw e; });
+      // `today` (yours, not the server's UTC date) dates a repeating to-do's next copy.
+      if (f.done) await todoApi("PATCH", `todos/${l.todo_id}`, { done: true, today: day }).catch((e) => { if (e.status !== 404) throw e; });
     } catch (err) {
       errors.push(err.message);
     }
@@ -470,7 +472,7 @@ async function api(req, url) {
 
   // Tick a linked to-do from the diary.
   if (resource === "todos" && arg && req.method === "PATCH") {
-    return json(await todoApi("PATCH", `todos/${Number(arg)}`, { done: !!body.done }));
+    return json(await todoApi("PATCH", `todos/${Number(arg)}`, { done: !!body.done, today: DATE_RE.test(body.today || "") ? body.today : undefined }));
   }
 
   // What's due today or overdue on the to-do list, for the side panel.

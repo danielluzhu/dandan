@@ -730,7 +730,7 @@ function todoEl(t, projects, refresh) {
     h("button", {
       class: "check", title: t.done ? "Mark as not done" : "Complete", "aria-label": t.done ? "Mark as not done" : "Complete",
       onclick: async () => {
-        try { await api("PATCH", `todos/${t.id}`, { done: !t.done }); refresh(); } catch (err) { toast(err.message); }
+        try { await api("PATCH", `todos/${t.id}`, { done: !t.done, today: todayISO() }); refresh(); } catch (err) { toast(err.message); }
       },
     }, checkSvg()),
     h("div", { class: "todo-main" },
