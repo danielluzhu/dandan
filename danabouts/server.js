@@ -130,7 +130,7 @@ function readFlights(text) {
     const id = get(r, "id");
     out.push({
       key: id ? "flighty:" + id : ["row", date, airline, flight, origin, planned].join("|"),
-      date, airline, flight, origin, dest, dep_at: dep, arr_at: arr,
+      date, airline, flight, origin, dest, planned, dep_at: dep, arr_at: arr,
       // A flight that lands after midnight puts you there the next day.
       arr_date: (arr && isoDate(arr)) || date,
       canceled: /^(true|yes|1)$/i.test(get(r, "canceled")) ? 1 : 0,
@@ -147,9 +147,12 @@ function importFlights(text) {
     VALUES ($key, $date, $airline, $flight, $origin, $dest, $dep_at, $arr_at, $arr_date, $canceled)
     ON CONFLICT(key) DO UPDATE SET date = $date, airline = $airline, flight = $flight, origin = $origin, dest = $dest,
       dep_at = $dep_at, arr_at = $arr_at, arr_date = $arr_date, canceled = $canceled`);
+  // A flight you added by hand before Flighty had it: the Flighty one replaces it.
+  const dropManual = db.query("DELETE FROM flights WHERE source = 'manual' AND date = ? AND origin = ? AND dest IN (?, ?)");
   let added = 0, updated = 0;
   db.transaction(() => {
-    for (const f of flights) {
+    for (const { planned, ...f } of flights) {
+      if (!known.has(f.key) && !f.canceled) dropManual.run(f.date, f.origin, f.dest, planned);
       upsert.run(Object.fromEntries(Object.entries(f).map(([k, v]) => ["$" + k, v])));
       known.has(f.key) ? updated++ : added++;
       known.add(f.key);

@@ -4,7 +4,8 @@ Where I was on any given day, on port **4040** — built from my Flighty flights
 
 - **Upload Flighty CSV** (or drop the file anywhere on the page). Export it from Flighty's
   settings. Upload a fresh export whenever you like: flights already here are updated, not
-  doubled (they're matched on Flighty's flight ID). Only what places you is kept — date, airline,
+  doubled (they're matched on Flighty's flight ID), and a flight you added by hand is replaced by
+  Flighty's copy of it (same day and airports). Only what places you is kept — date, airline,
   flight number, airports, times, canceled/diverted. Confirmation codes, seats, tail numbers and
   notes in the export are ignored.
 - **Each day is where you went to sleep**: the destination of the last flight that landed by then
