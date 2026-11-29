@@ -353,7 +353,11 @@ const listKeyworded = () => listProjects().filter((p) => !p.archived && p.keywor
    With `dry`, nothing is written — the parse comes back so the page can
    preview it. */
 function capture(body) {
-  const items = parseText(body.text);
+  // Relative dates ("tomorrow", "friday") count from the page's today, not the server's UTC
+  // clock: `today` if given, else `default_due` (the page and Day Log pass their today there).
+  const anchor = [body.today, body.default_due].find((d) => /^\d{4}-\d{2}-\d{2}$/.test(d || ""));
+  const [y, m, d] = (anchor || localToday()).split("-").map(Number);
+  const items = parseText(body.text, new Date(y, m - 1, d));
   if (items.length > 100) throw new BadRequest("That's more than 100 lines — split it up");
   const notes = String(body.notes ?? "").slice(0, 10000);
   // Never file into an archived project; an active one of the same name (or a new one) instead.
