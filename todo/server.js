@@ -537,6 +537,18 @@ async function api(req, url) {
   return notFound();
 }
 
+/* ---------- compression ---------- */
+const TEXT_FILE = /\.(html|js|css|svg|json)$/;
+const acceptsGzip = (req) => /\bgzip\b/.test(req.headers.get("accept-encoding") || "");
+const gzCache = new Map();  // path → { etag, body }: each file is gzipped once per edit
+async function gzipFile(path, file, etag) {
+  const hit = gzCache.get(path);
+  if (hit?.etag === etag) return hit.body;
+  const body = Bun.gzipSync(new Uint8Array(await file.arrayBuffer()), { level: 9 });
+  gzCache.set(path, { etag, body });
+  return body;
+}
+
 const server = Bun.serve({
   port: PORT,
   hostname: "0.0.0.0",
@@ -559,7 +571,13 @@ const server = Bun.serve({
     if (path.includes("..")) return new Response("Not found", { status: 404 });
     const file = Bun.file(new URL(path, PUBLIC_DIR));
     if (!(await file.exists())) return new Response("Not found", { status: 404 });
-    return new Response(file, { headers: { "cache-control": "no-cache" } });
+    // Revalidated on every load, but a 304 when unchanged; text goes out gzipped.
+    const etag = `W/"${file.size.toString(36)}-${file.lastModified.toString(36)}"`;
+    const headers = { "cache-control": "no-cache", etag, vary: "accept-encoding" };
+    if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
+    if (TEXT_FILE.test(path) && acceptsGzip(req))
+      return new Response(await gzipFile(path, file, etag), { headers: { ...headers, "content-type": file.type, "content-encoding": "gzip" } });
+    return new Response(file, { headers });
   },
 });
 
