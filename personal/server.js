@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 
 const PORT = Number(process.env.PERSONAL_PORT || 3002);
-const PUBLIC_DIR = new URL("./public/", import.meta.url);
+const PUBLIC_PATH = new URL("./public/", import.meta.url).pathname;
 const EVENTS_DB = new URL("../data/events.db", import.meta.url).pathname;
 
 /* The events site owns this database; we only ever read from it. Open it lazily so a
@@ -46,6 +46,8 @@ const json = (body) =>
     headers: { "content-type": "application/json", "cache-control": "public, max-age=300" },
   });
 
+const notFound = () => new Response("Not found", { status: 404 });
+
 const server = Bun.serve({
   port: PORT,
   hostname: "0.0.0.0",
@@ -61,10 +63,16 @@ const server = Bun.serve({
       }
     }
 
-    const path = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\/+/, "");
-    if (path.includes("..")) return new Response("Not found", { status: 404 });
+    let path;
+    try {
+      path = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname).replace(/^\/+/, "");
+    } catch {
+      return notFound();
+    }
+    // Check the decoded path: "%2e%2e%2f" used to slip past this and blow up Bun.file.
+    if (path.includes("..") || path.includes("\\") || path.includes("\0")) return notFound();
 
-    const file = Bun.file(new URL(path, PUBLIC_DIR));
+    const file = Bun.file(PUBLIC_PATH + path);
     if (await file.exists()) {
       // Photos get replaced under the same filenames, so revalidate rather than
       // pinning a stale copy in the browser for a day.
@@ -75,7 +83,12 @@ const server = Bun.serve({
       }
       return new Response(file, { headers });
     }
-    return new Response("Not found", { status: 404 });
+    return notFound();
+  },
+  // Never show Bun's dev error page (source + stack) to the public.
+  development: false,
+  error() {
+    return new Response("Something went wrong", { status: 500 });
   },
 });
 
