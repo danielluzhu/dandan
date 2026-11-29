@@ -373,6 +373,7 @@ async function deleteNote(t, card) {
   try {
     await api("DELETE", `notes/${t.note.id}`);
     if (state.day) state.day.notes = state.day.notes.filter((n) => n.id !== t.note.id);
+    for (const d of state.journal) d.notes = d.notes.filter((n) => n.id !== t.note.id);
     if (t.el.value.trim()) toast("Note deleted — bring it back from History");
     loadEntries();
     if (state.mode === "day") loadFound();
@@ -454,6 +455,8 @@ async function openJournal(jid = null) {
 
 async function loadEarlier() {
   const first = state.journal[0]?.date;
+  await saveAll();
+  keepWritten();
   try {
     const { days, more } = await api("GET", `journal?days=${JOURNAL_DAYS}&before=${first}` + (state.journalId ? `&journal=${state.journalId}` : ""));
     const h0 = document.body.scrollHeight;
@@ -482,6 +485,30 @@ function journalDayEl(day) {
     day.summary.trim() && filter == null && h("p", { class: "j-summary" }, h("span", { class: "field-label" }, "The day"), day.summary),
     list,
     today && filter == null && h("button", { class: "add-note", title: "New note (Alt+N)", onclick: journalWrite }, "+ New note"));
+}
+
+/* The journal page is rebuilt from state.journal, which only has the notes it loaded with.
+   Before a rebuild (after saveAll), add the notes written on the page since, so a new note
+   doesn't vanish from view. */
+function keepWritten() {
+  for (const t of targets) {
+    if (t.kind !== "note" || t.note.id == null || !t.date) continue;
+    let day = state.journal.find((d) => d.date === t.date);
+    if (!day) {
+      day = { date: t.date, summary: "", notes: [] };
+      state.journal = [...state.journal, day].sort((a, b) => a.date.localeCompare(b.date));
+    }
+    if (!day.notes.some((n) => n.id === t.note.id)) day.notes.push(t.note);
+  }
+}
+// The sidebar's project chips: narrow the entries (and the journal page) to one project.
+async function filterProject(id) {
+  state.projectFilter = id;
+  renderEntries();
+  if (state.mode !== "journal") return;
+  await saveAll();
+  keepWritten();
+  renderJournal();
 }
 
 function renderJournal() {
@@ -527,8 +554,8 @@ function renderEntries() {
   const used = new Set(state.entries.flatMap((e) => (e.projects || "").split(",").filter(Boolean).map(Number)));
   const chips = state.projects.filter((t) => used.has(t.id));
   if (chips.length) nodes.push(h("div", { class: "proj-filter" },
-    h("button", { class: "chip-btn" + (state.projectFilter == null ? " on" : ""), onclick: () => { state.projectFilter = null; renderEntries(); if (state.mode === "journal") renderJournal(); } }, "All"),
-    chips.map((t) => h("button", { class: "chip-btn" + (state.projectFilter === t.id ? " on" : ""), onclick: () => { state.projectFilter = state.projectFilter === t.id ? null : t.id; renderEntries(); if (state.mode === "journal") renderJournal(); } },
+    h("button", { class: "chip-btn" + (state.projectFilter == null ? " on" : ""), onclick: () => filterProject(null) }, "All"),
+    chips.map((t) => h("button", { class: "chip-btn" + (state.projectFilter === t.id ? " on" : ""), onclick: () => filterProject(state.projectFilter === t.id ? null : t.id) },
       h("span", { class: "dot", style: `background:${t.color}` }), t.name))));
   for (const e of state.entries) {
     const inDay = (e.projects || "").split(",").filter(Boolean).map(Number);
@@ -663,6 +690,7 @@ async function restoreVersion(r) {
     if (state.mode === "journal") {
       const i = state.journal.findIndex((x) => x.date === day.date);
       if (i >= 0) state.journal[i] = day; else state.journal = [...state.journal, day].sort((a, b) => a.date.localeCompare(b.date));
+      keepWritten();
       renderJournal();
     } else {
       if (day.date !== state.date) return;
