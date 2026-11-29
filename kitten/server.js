@@ -92,6 +92,20 @@ function photoExists(f) {
 
 const json = (body, status = 200) => Response.json(body, { status });
 
+// The page and the JSON API change with every edit, so the browser revalidates each time
+// (cheap: a 304 when nothing changed) and gets the body gzipped, roughly a quarter of the size.
+async function finish(req, res) {
+  const type = res.headers.get("content-type") || "";
+  if (req.method !== "GET" || res.status !== 200 || !/^(text\/html|application\/json)/.test(type)) return res;
+  const body = new Uint8Array(await res.arrayBuffer());
+  const etag = `W/"${Bun.hash(body).toString(36)}"`;
+  const headers = { "Content-Type": type, "Cache-Control": "no-cache", ETag: etag, Vary: "Accept-Encoding" };
+  if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
+  if (body.length > 1024 && /\bgzip\b/.test(req.headers.get("accept-encoding") || ""))
+    return new Response(Bun.gzipSync(body), { headers: { ...headers, "Content-Encoding": "gzip" } });
+  return new Response(body, { headers });
+}
+
 // A file on disk with Cache-Control and an ETag, answering 304 when the browser already has it.
 async function serveFile(req, path, cache, type) {
   const file = Bun.file(path);
@@ -157,130 +171,133 @@ async function savePhoto(file) {
   return { file: name };
 }
 
+// Every response goes through finish(): gzip and ETag for the page and the JSON API.
 Bun.serve({
   port: PORT,
   maxRequestBodySize: 10 * MAX_PHOTO_BYTES,
-  async fetch(req) {
-    const { pathname } = new URL(req.url);
+  async fetch(req) { return finish(req, await route(req)); },
+});
 
-    if (pathname === "/" || pathname === "/index.html")
-      return new Response(Bun.file(PAGE), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+async function route(req) {
+  const { pathname } = new URL(req.url);
 
-    if (ICONS[pathname])
-      return serveFile(req, new URL("." + pathname, import.meta.url).pathname, "public, max-age=86400", ICONS[pathname]);
+  if (pathname === "/" || pathname === "/index.html")
+    return new Response(Bun.file(PAGE), { headers: { "Content-Type": "text/html; charset=utf-8" } });
 
-    if (pathname.startsWith("/photos/")) {
-      const f = fileParam(pathname, "/photos/");
-      if (!PHOTO_RE.test(f)) return new Response("Not found", { status: 404 });
-      return serveFile(req, PHOTO_DIR + f, "public, max-age=86400");
-    }
+  if (ICONS[pathname])
+    return serveFile(req, new URL("." + pathname, import.meta.url).pathname, "public, max-age=86400", ICONS[pathname]);
 
-    if (pathname.startsWith("/uploads/")) {
-      const f = fileParam(pathname, "/uploads/");
-      if (!UPLOAD_RE.test(f)) return new Response("Not found", { status: 404 });
-      // Upload names are random and never reused, so the bytes behind one never change.
-      return serveFile(req, UPLOAD_DIR + f, "public, max-age=31536000, immutable", "image/jpeg");
-    }
+  if (pathname.startsWith("/photos/")) {
+    const f = fileParam(pathname, "/photos/");
+    if (!PHOTO_RE.test(f)) return new Response("Not found", { status: 404 });
+    return serveFile(req, PHOTO_DIR + f, "public, max-age=86400");
+  }
 
-    if (pathname === "/api/state" && req.method === "GET") return json(state());
+  if (pathname.startsWith("/uploads/")) {
+    const f = fileParam(pathname, "/uploads/");
+    if (!UPLOAD_RE.test(f)) return new Response("Not found", { status: 404 });
+    // Upload names are random and never reused, so the bytes behind one never change.
+    return serveFile(req, UPLOAD_DIR + f, "public, max-age=31536000, immutable", "image/jpeg");
+  }
 
-    // Anyone can add photos of the kittens (up to 10 at a time) and remove uploaded ones.
-    // A slot photo (one per slot) replaces the previous one.
-    if (pathname === "/api/photos" && req.method === "POST") {
-      const form = await req.formData().catch(() => null);
-      const slot = form ? String(form.get("slot") ?? "") : "";
-      if (!SLOTS.includes(slot)) return json({ error: "bad_slot" }, 400);
-      const files = form ? form.getAll("photos").filter((f) => f instanceof Blob).slice(0, slot ? 1 : 10) : [];
-      if (!files.length) return json({ error: "no_files" }, 400);
-      const name = String(form.get("name") ?? "").trim().slice(0, 60);
-      const insert = db.query("INSERT INTO photos (file, name, slot) VALUES (?, ?, ?)");
-      let failed = 0;
-      for (const f of files) {
-        const r = await savePhoto(f);
-        if (r.error) { failed++; continue; }
-        if (slot) for (const old of db.query("SELECT id, file FROM photos WHERE slot = ?").all(slot)) {
-          db.query("DELETE FROM photos WHERE id = ?").run(old.id); rmSync(UPLOAD_DIR + old.file, { force: true });
-          db.query("DELETE FROM comments WHERE photo = ?").run(old.file);
-        }
-        insert.run(r.file, name, slot);
+  if (pathname === "/api/state" && req.method === "GET") return json(state());
+
+  // Anyone can add photos of the kittens (up to 10 at a time) and remove uploaded ones.
+  // A slot photo (one per slot) replaces the previous one.
+  if (pathname === "/api/photos" && req.method === "POST") {
+    const form = await req.formData().catch(() => null);
+    const slot = form ? String(form.get("slot") ?? "") : "";
+    if (!SLOTS.includes(slot)) return json({ error: "bad_slot" }, 400);
+    const files = form ? form.getAll("photos").filter((f) => f instanceof Blob).slice(0, slot ? 1 : 10) : [];
+    if (!files.length) return json({ error: "no_files" }, 400);
+    const name = String(form.get("name") ?? "").trim().slice(0, 60);
+    const insert = db.query("INSERT INTO photos (file, name, slot) VALUES (?, ?, ?)");
+    let failed = 0;
+    for (const f of files) {
+      const r = await savePhoto(f);
+      if (r.error) { failed++; continue; }
+      if (slot) for (const old of db.query("SELECT id, file FROM photos WHERE slot = ?").all(slot)) {
+        db.query("DELETE FROM photos WHERE id = ?").run(old.id); rmSync(UPLOAD_DIR + old.file, { force: true });
+        db.query("DELETE FROM comments WHERE photo = ?").run(old.file);
       }
-      return json({ ...state(), failed }, failed === files.length ? 400 : 200);
+      insert.run(r.file, name, slot);
     }
-    const ph = /^\/api\/photos\/(\d+)$/.exec(pathname);
-    if (ph && req.method === "DELETE") {
-      const row = db.query("SELECT file FROM photos WHERE id = ?").get(Number(ph[1]));
-      if (row) {
-        db.query("DELETE FROM photos WHERE id = ?").run(Number(ph[1])); rmSync(UPLOAD_DIR + row.file, { force: true });
-        db.query("DELETE FROM comments WHERE photo = ?").run(row.file);
-      }
-      return json(state());
+    return json({ ...state(), failed }, failed === files.length ? 400 : 200);
+  }
+  const ph = /^\/api\/photos\/(\d+)$/.exec(pathname);
+  if (ph && req.method === "DELETE") {
+    const row = db.query("SELECT file FROM photos WHERE id = ?").get(Number(ph[1]));
+    if (row) {
+      db.query("DELETE FROM photos WHERE id = ?").run(Number(ph[1])); rmSync(UPLOAD_DIR + row.file, { force: true });
+      db.query("DELETE FROM comments WHERE photo = ?").run(row.file);
     }
+    return json(state());
+  }
 
-    // Comment on a photo, or reply to a comment on it; anyone can remove a comment (and its replies).
-    if (pathname === "/api/comments" && req.method === "POST") {
-      const b = await req.json().catch(() => ({}));
-      const photo = String(b.photo ?? ""), parent = b.parent == null ? null : Number(b.parent);
-      const name = String(b.name ?? "").trim().slice(0, 60), text = String(b.body ?? "").trim().slice(0, 1000);
-      if (!name) return json({ error: "name_required" }, 400);
-      if (!text) return json({ error: "body_required" }, 400);
-      if (!photoExists(photo)) return json({ error: "no_photo", ...state() }, 404);
-      if (parent !== null && !db.query("SELECT 1 FROM comments WHERE id = ? AND photo = ?").get(parent, photo))
-        return json({ error: "gone", ...state() }, 404);
-      db.query("INSERT INTO comments (photo, parent, name, body) VALUES (?, ?, ?, ?)").run(photo, parent, name, text);
-      return json(state());
-    }
-    const cm = /^\/api\/comments\/(\d+)$/.exec(pathname);
-    if (cm && req.method === "DELETE") { deleteThread(Number(cm[1])); return json(state()); }
+  // Comment on a photo, or reply to a comment on it; anyone can remove a comment (and its replies).
+  if (pathname === "/api/comments" && req.method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const photo = String(b.photo ?? ""), parent = b.parent == null ? null : Number(b.parent);
+    const name = String(b.name ?? "").trim().slice(0, 60), text = String(b.body ?? "").trim().slice(0, 1000);
+    if (!name) return json({ error: "name_required" }, 400);
+    if (!text) return json({ error: "body_required" }, 400);
+    if (!photoExists(photo)) return json({ error: "no_photo", ...state() }, 404);
+    if (parent !== null && !db.query("SELECT 1 FROM comments WHERE id = ? AND photo = ?").get(parent, photo))
+      return json({ error: "gone", ...state() }, 404);
+    db.query("INSERT INTO comments (photo, parent, name, body) VALUES (?, ?, ?, ?)").run(photo, parent, name, text);
+    return json(state());
+  }
+  const cm = /^\/api\/comments\/(\d+)$/.exec(pathname);
+  if (cm && req.method === "DELETE") { deleteThread(Number(cm[1])); return json(state()); }
 
-    // Sign off a chore as done on a given day; anyone can remove a sign-off made by mistake.
-    if (pathname === "/api/chores" && req.method === "POST") {
-      const body = await req.json().catch(() => ({}));
-      const task = String(body.task ?? ""), date = String(body.date ?? "");
-      const name = String(body.name ?? "").trim().slice(0, 60);
-      if (!name) return json({ error: "name_required" }, 400);
-      if (!TASK_RE.test(task) || !isDay(date)) return json({ error: "bad_request" }, 400);
-      // A sign-off dated in the future would make the chore look done until then for everyone.
-      if (date > todaySF()) return json({ error: "future_date" }, 400);
-      db.query("INSERT INTO chores (task, date, name) VALUES (?, ?, ?)").run(task, date, name);
-      return json(state());
-    }
-    const ch = /^\/api\/chores\/(\d+)$/.exec(pathname);
-    if (ch && req.method === "DELETE") {
-      db.query("DELETE FROM chores WHERE id = ?").run(Number(ch[1]));
-      return json(state());
-    }
+  // Sign off a chore as done on a given day; anyone can remove a sign-off made by mistake.
+  if (pathname === "/api/chores" && req.method === "POST") {
+    const body = await req.json().catch(() => ({}));
+    const task = String(body.task ?? ""), date = String(body.date ?? "");
+    const name = String(body.name ?? "").trim().slice(0, 60);
+    if (!name) return json({ error: "name_required" }, 400);
+    if (!TASK_RE.test(task) || !isDay(date)) return json({ error: "bad_request" }, 400);
+    // A sign-off dated in the future would make the chore look done until then for everyone.
+    if (date > todaySF()) return json({ error: "future_date" }, 400);
+    db.query("INSERT INTO chores (task, date, name) VALUES (?, ?, ?)").run(task, date, name);
+    return json(state());
+  }
+  const ch = /^\/api\/chores\/(\d+)$/.exec(pathname);
+  if (ch && req.method === "DELETE") {
+    db.query("DELETE FROM chores WHERE id = ?").run(Number(ch[1]));
+    return json(state());
+  }
 
-    // Reserve one or more days under one name and time of day.
-    if (pathname === "/api/reservations" && req.method === "POST") {
+  // Reserve one or more days under one name and time of day.
+  if (pathname === "/api/reservations" && req.method === "POST") {
+    const r = await readReservation(req);
+    if (r.error) return json({ error: r.error }, 400);
+    const dates = Array.isArray(r.dates) ? [...new Set(r.dates)] : [];
+    if (!dates.length || dates.length > 60 || !dates.every(isDay)) return json({ error: "bad_dates" }, 400);
+    // Skip days this person already has (picking a covered day again, a resent request).
+    const insert = db.query(`INSERT INTO reservations (date, name, time) SELECT ?1, ?2, ?3
+      WHERE NOT EXISTS (SELECT 1 FROM reservations WHERE date = ?1 AND lower(name) = lower(?2))`);
+    db.transaction(() => { for (const d of dates) insert.run(d, r.name, r.time); })();
+    return json(state());
+  }
+
+  const m = /^\/api\/reservations\/(\d+)$/.exec(pathname);
+  if (m) {
+    const id = Number(m[1]);
+    if (req.method === "DELETE") {
+      db.query("DELETE FROM reservations WHERE id = ?").run(id);
+      return json(state());
+    }
+    if (req.method === "PUT") {
       const r = await readReservation(req);
       if (r.error) return json({ error: r.error }, 400);
-      const dates = Array.isArray(r.dates) ? [...new Set(r.dates)] : [];
-      if (!dates.length || dates.length > 60 || !dates.every(isDay)) return json({ error: "bad_dates" }, 400);
-      // Skip days this person already has (picking a covered day again, a resent request).
-      const insert = db.query(`INSERT INTO reservations (date, name, time) SELECT ?1, ?2, ?3
-        WHERE NOT EXISTS (SELECT 1 FROM reservations WHERE date = ?1 AND lower(name) = lower(?2))`);
-      db.transaction(() => { for (const d of dates) insert.run(d, r.name, r.time); })();
+      const res = db.query("UPDATE reservations SET name = ?, time = ?, updated_at = datetime('now') WHERE id = ?").run(r.name, r.time, id);
+      if (!res.changes) return json({ error: "gone", ...state() }, 404);
       return json(state());
     }
+  }
 
-    const m = /^\/api\/reservations\/(\d+)$/.exec(pathname);
-    if (m) {
-      const id = Number(m[1]);
-      if (req.method === "DELETE") {
-        db.query("DELETE FROM reservations WHERE id = ?").run(id);
-        return json(state());
-      }
-      if (req.method === "PUT") {
-        const r = await readReservation(req);
-        if (r.error) return json({ error: r.error }, 400);
-        const res = db.query("UPDATE reservations SET name = ?, time = ?, updated_at = datetime('now') WHERE id = ?").run(r.name, r.time, id);
-        if (!res.changes) return json({ error: "gone", ...state() }, 404);
-        return json(state());
-      }
-    }
-
-    return new Response("Not found", { status: 404 });
-  },
-});
+  return new Response("Not found", { status: 404 });
+}
 
 console.log(`kitten sign-up on http://localhost:${PORT}`);
