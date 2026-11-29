@@ -248,7 +248,9 @@ Bun.serve({
       if (r.error) return json({ error: r.error }, 400);
       const dates = Array.isArray(r.dates) ? [...new Set(r.dates)] : [];
       if (!dates.length || dates.length > 60 || !dates.every(isDay)) return json({ error: "bad_dates" }, 400);
-      const insert = db.query("INSERT INTO reservations (date, name, time) VALUES (?, ?, ?)");
+      // Skip days this person already has (picking a covered day again, a resent request).
+      const insert = db.query(`INSERT INTO reservations (date, name, time) SELECT ?1, ?2, ?3
+        WHERE NOT EXISTS (SELECT 1 FROM reservations WHERE date = ?1 AND lower(name) = lower(?2))`);
       db.transaction(() => { for (const d of dates) insert.run(d, r.name, r.time); })();
       return json(state());
     }
