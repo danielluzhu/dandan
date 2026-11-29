@@ -50,7 +50,7 @@ function cover(ev, cat, eager) {
 
 function eventCard(ev, i) {
   const cat = categoryBySlug[ev.category] || { emoji: "\u2022", label: ev.category };
-  const soon = countdown(ev.start_date);
+  const soon = countdown(ev.start_date, ev.timezone);
   return `
       <article class="ev" data-category="${esc(ev.category)}" style="--c: var(--c-${esc(ev.category)})">
         <figure class="ev__media">${cover(ev, cat, i < 2)}</figure>
