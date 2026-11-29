@@ -5,7 +5,7 @@
   --paper-3:#EDE3D3;
   --ink:#231D17;
   --ink-2:#5C5147;
-  --ink-3:#8A7D70;
+  --ink-3:#73675A; /* 4.7:1 on paper-2 — was #8A7D70, 3.4:1, under WCAG AA for small text */
   --rule:#E0D4C1;
   --terra:#C4552F;
   --terra-dk:#A3421F;
@@ -25,7 +25,7 @@ body{
   -webkit-font-smoothing:antialiased;
 }
 img{max-width:100%;display:block}
-a{color:var(--terra)}
+a{color:var(--terra-dk)}
 .skip{position:absolute;left:-9999px}
 .skip:focus{left:1rem;top:1rem;background:var(--terra);color:var(--paper);padding:.6rem 1rem;border-radius:6px;z-index:9}
 :focus-visible{outline:2px solid var(--terra);outline-offset:3px}
