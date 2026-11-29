@@ -263,6 +263,59 @@ async function setupAI() {
   const { enabled } = await api("GET", "ai").catch(() => ({}));
   state.ai = Boolean(enabled);
   $("#ask").hidden = !state.ai;
+  $("#itinerary-tab").hidden = !state.ai;
+}
+
+// Paste an itinerary: first click reads it, second adds the flights you left ticked.
+function resetItinerary() {
+  state.found = null;
+  fill($("#itinerary-flights"));
+  if (state.addKind === "itinerary") $("#add-submit").textContent = "Read it";
+}
+
+function showFound() {
+  const list = state.found;
+  fill($("#itinerary-flights"),
+    !list.length && h("p", { class: "hint" }, "No flights found in that."),
+    list.map((f, i) => h("label", {},
+      h("input", { type: "checkbox", "data-i": i, checked: f.ok && !f.exists, disabled: !f.ok, onchange: countFound }),
+      h("b", {}, `${f.from || "?"} → ${f.to || "?"}`),
+      h("span", { class: "muted" }, [
+        f.from_city && f.to_city ? `${f.from_city} to ${f.to_city}` : "unknown airport",
+        f.date ? fmtDay(f.date, true) : "no date",
+        f.arr_date && f.arr_date !== f.date ? `lands ${fmtDay(f.arr_date, true)}` : null,
+        f.flight || null,
+        f.exists ? "already here" : null,
+      ].filter(Boolean).join(" · ")))));
+  countFound();
+}
+
+function countFound() {
+  const n = $("#itinerary-flights").querySelectorAll("input:checked").length;
+  $("#add-submit").textContent = n ? `Add ${plural(n, "flight")}` : "Add";
+  $("#add-submit").disabled = !n;
+}
+
+async function submitItinerary(v) {
+  if (!state.found) {
+    if (!v.itinerary.trim()) return toast("Paste an itinerary first.");
+    $("#add-submit").disabled = true;
+    $("#add-submit").textContent = "Reading…";
+    try {
+      state.found = (await api("POST", `itinerary?today=${todayISO()}`, { text: v.itinerary })).flights;
+      showFound();
+    } catch (err) {
+      toast(err.message);
+      resetItinerary();
+    } finally {
+      if (!state.found?.length) { state.found = null; $("#add-submit").disabled = false; $("#add-submit").textContent = "Read it"; }
+    }
+    return false;
+  }
+  const picked = [...$("#itinerary-flights").querySelectorAll("input:checked")].map((c) => state.found[c.dataset.i]);
+  for (const f of picked) await api("POST", "flights", { date: f.date, from: f.from, to: f.to, flight: f.flight, arr_date: f.arr_date });
+  toast(`Added ${plural(picked.length, "flight")}`);
+  return true;
 }
 
 $("#ask").addEventListener("submit", async (e) => {
@@ -297,19 +350,25 @@ function setKind(kind) {
   form.querySelectorAll(".seg button").forEach((b) => b.classList.toggle("on", b.dataset.kind === kind));
   form.querySelectorAll(".fields").forEach((f) => (f.hidden = f.dataset.for !== kind));
   form.querySelectorAll(".fields input").forEach((i) => (i.required = i.closest(".fields").dataset.for === kind && ["city", "start_date", "date", "from", "to"].includes(i.name)));
+  $("#add-submit").disabled = false;
+  $("#add-submit").textContent = "Add";
+  resetItinerary();
 }
 form.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => setKind(b.dataset.kind)));
-$("#show-add").addEventListener("click", () => { form.hidden = !form.hidden; if (!form.hidden) form.querySelector(".fields:not([hidden]) input").focus(); });
-$("#cancel-add").addEventListener("click", () => { form.hidden = true; form.reset(); });
+$("#show-add").addEventListener("click", () => { form.hidden = !form.hidden; if (!form.hidden) form.querySelector(".fields:not([hidden]) :is(input, textarea)").focus(); });
+$("#cancel-add").addEventListener("click", () => { form.hidden = true; form.reset(); setKind(state.addKind); });
+form.elements.itinerary.addEventListener("input", () => { if (state.found) { resetItinerary(); $("#add-submit").disabled = false; } });
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const v = Object.fromEntries(new FormData(form));
   try {
-    if (state.addKind === "stay") await api("POST", "stays", { city: v.city, country: v.country, start_date: v.start_date, end_date: v.end_date || null });
+    if (state.addKind === "itinerary") { if (!(await submitItinerary(v))) return; }
+    else if (state.addKind === "stay") await api("POST", "stays", { city: v.city, country: v.country, start_date: v.start_date, end_date: v.end_date || null });
     else await api("POST", "flights", { date: v.date, from: v.from, to: v.to, flight: v.flight });
+    if (state.addKind !== "itinerary") toast("Added");
     form.reset();
     form.hidden = true;
-    toast("Added");
+    setKind(state.addKind);
     await load();
   } catch (err) { toast(err.message); }
 });

@@ -345,6 +345,52 @@ async function askTravel(question, today) {
   });
 }
 
+/* ---------- AI: read a pasted itinerary ---------- */
+
+const ITINERARY_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["flights"],
+  properties: {
+    flights: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["date", "from", "to", "flight", "arr_date"],
+        properties: {
+          date: { type: "string", description: "local departure date, YYYY-MM-DD" },
+          from: { type: "string", description: "departure airport IATA code, e.g. SFO" },
+          to: { type: "string", description: "arrival airport IATA code" },
+          flight: { type: "string", description: "airline code and number, e.g. UA 857; empty if unknown" },
+          arr_date: { type: "string", description: "local arrival date, YYYY-MM-DD (later than date for overnight flights)" },
+        },
+      },
+    },
+  },
+};
+
+// Pasted confirmation email / itinerary → the flights in it, for the page to confirm.
+async function readItinerary(text, today) {
+  const { flights } = await ask({
+    system: `You pull the flights out of a pasted travel itinerary or booking confirmation, one entry per flight leg in the order flown. Use the local departure and arrival dates as printed. Give airports as 3-letter IATA codes (work them out from city or airport names if needed). If a year isn't given, pick the one that puts the trip nearest after ${today}. Skip anything that isn't a flight (hotels, trains, cars). If there are no flights, return an empty list.`,
+    prompt: text,
+    schema: ITINERARY_SCHEMA,
+  });
+  const have = db.query("SELECT 1 FROM flights WHERE date = ? AND origin = ? AND dest = ? AND canceled = 0 LIMIT 1");
+  return flights.map((f) => {
+    const from = String(f.from || "").trim().toUpperCase(), to = String(f.to || "").trim().toUpperCase();
+    const date = DATE_RE.test(f.date) ? f.date : "";
+    return {
+      date, from, to, flight: String(f.flight || "").trim().slice(0, 20),
+      arr_date: DATE_RE.test(f.arr_date) && f.arr_date >= date ? f.arr_date : date,
+      from_city: AIRPORTS[from]?.[1] || null, to_city: AIRPORTS[to]?.[1] || null,
+      ok: Boolean(date && AIRPORTS[from] && AIRPORTS[to]),
+      exists: Boolean(date && have.get(date, from, to)),
+    };
+  });
+}
+
 async function api(req, url) {
   const m = req.method, p = url.pathname.slice(5);
   const today = DATE_RE.test(url.searchParams.get("today") || "") ? url.searchParams.get("today") : localToday();
@@ -369,6 +415,16 @@ async function api(req, url) {
     ensureDays(today);
     const d = db.query("SELECT * FROM days WHERE date = ?").get(date);
     return json(d ? { ...d, flights: JSON.parse(d.flights) } : { date, city: null });
+  }
+  if (p === "itinerary" && m === "POST") {
+    const text = String((await body()).text || "").trim();
+    if (!text) throw new BadRequest("Paste an itinerary first.");
+    if (text.length > 50_000) throw new BadRequest("That's too long — paste just the itinerary part.");
+    try {
+      return json({ flights: await readItinerary(text, today) });
+    } catch (err) {
+      return aiErrorResponse(err);
+    }
   }
   if (p === "import" && m === "POST") {
     const text = await req.text();

@@ -25,6 +25,10 @@ Where I was on any given day, on port **4040** — built from my Flighty flights
   an airport code like `LAX` — for a date range, or with no end date until your next flight; and
   flights Flighty doesn't have. Hover to ✕ remove anything (a removed Flighty flight comes back if
   you upload a file that has it).
+- **Paste an itinerary** (with Claude, in the same form): paste a booking confirmation and Claude
+  picks out each flight leg — date, airports, flight number, overnight arrival. You get a list to
+  tick (unknown airports can't be ticked; flights already here start unticked) before anything is
+  added. Only shows once `ANTHROPIC_API_KEY` is in `/workspace/.env`.
 
 ```bash
 bun run start       # http://localhost:4040
@@ -53,6 +57,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now dz-danabouts
 | GET | `/api/where?date=` | that day: `{date, city, country, code, kind, flights}` (`city: null` if no record) |
 | GET | `/api/ai` | `{enabled}` — whether the Claude features show |
 | POST | `/api/ask?today=` | `{question}` → `{answer}` (503 while there's no API key) |
+| POST | `/api/itinerary?today=` | `{text}` → `{flights: [{date, from, to, flight, arr_date, from_city, to_city, ok, exists}]}` — read only, adds nothing |
 | POST | `/api/import` | the Flighty CSV as the body → `{added, updated, skipped}` |
 | POST | `/api/flights` | `{date, from, to, flight?, arr_date?}` (IATA codes) |
 | DELETE | `/api/flights/:id` | |

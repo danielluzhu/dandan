@@ -53,6 +53,7 @@
         <div class="seg" role="tablist">
           <button type="button" class="on" data-kind="stay">Somewhere without flying</button>
           <button type="button" data-kind="flight">A missing flight</button>
+          <button type="button" data-kind="itinerary" id="itinerary-tab" hidden>Paste an itinerary</button>
         </div>
         <div class="fields" data-for="stay">
           <input name="city" placeholder="City (or airport code, like LAX)" required>
@@ -67,7 +68,11 @@
           <input name="to" placeholder="To (JFK)" maxlength="3">
           <input name="flight" placeholder="Flight (optional)">
         </div>
-        <div class="add-acts"><button type="button" class="btn" id="cancel-add">Cancel</button><button class="btn primary">Add</button></div>
+        <div class="fields" data-for="itinerary" hidden>
+          <textarea name="itinerary" rows="6" placeholder="Paste a booking confirmation or itinerary — Claude picks out the flights for you to check."></textarea>
+          <div id="itinerary-flights" class="found"></div>
+        </div>
+        <div class="add-acts"><button type="button" class="btn" id="cancel-add">Cancel</button><button class="btn primary" id="add-submit">Add</button></div>
       </form>
       <div id="timeline" class="timeline"></div>
     </section>
