@@ -116,6 +116,7 @@ function saveTarget(t, { extract = false, keepalive = false } = {}) {
     const payload = { extract, link: `${location.origin}/#${date}`, today: todayISO() };
     try {
       let res;
+      const isNew = t.kind === "note" && t.note.id == null;
       if (t.kind === "summary") res = await api("PUT", `entries/${date}`, { ...payload, summary: body }, { keepalive });
       else if (t.note.id == null) res = await api("POST", `entries/${date}/notes`, { ...payload, body, journal_id: t.note.journal_id ?? null }, { keepalive });
       else res = await api("PUT", `notes/${t.note.id}`, { ...payload, body }, { keepalive });
@@ -131,7 +132,9 @@ function saveTarget(t, { extract = false, keepalive = false } = {}) {
       }
       if (res.errors.length) toast(`Couldn't add some to-dos: ${res.errors[0]}`);
       if (extract && state.mode === "day") loadFound();
-      loadEntries();
+      // The sidebar (every day's snippet) catches up when a line is finished or a note is
+      // started, not on every pause in typing.
+      if (extract || isNew) loadEntries();
       if (!$("#history").hidden) loadHistory();
     } catch (err) {
       setSaved("Not saved — retrying");
