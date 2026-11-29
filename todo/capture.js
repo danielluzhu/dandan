@@ -77,7 +77,8 @@ function takeDue(text, today) {
   const rules = [
     [/\b(?:by |on |due )?(?:today|tonight)\b/i, () => at(0)],
     [/\b(?:by |on |due )?tomorrow\b/i, () => at(1)],
-    [/\b(?:by |on |due )?(?:this |the )?weekend\b/i, () => at((6 - today.getDay() + 7) % 7 || 7)],
+    // On Saturday or Sunday, "this weekend" is today; otherwise the coming Saturday.
+    [/\b(?:by |on |due )?(?:this |the )?weekend\b/i, () => at(today.getDay() === 0 ? 0 : 6 - today.getDay())],
     [/\b(?:by |due )?next week\b/i, () => at(7)],
     [new RegExp(`\\b(?:by |on |due |this |next )?(${WEEKDAYS.join("|")}|mon|tues?|wed|thur?s?|fri|sat|sun)\\b`, "i"), (m) => {
       const name = m[1].toLowerCase();
