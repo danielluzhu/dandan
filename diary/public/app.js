@@ -645,6 +645,13 @@ async function loadHistory() {
   try { data = await api("GET", `entries/${date}/history`); } catch (err) { return toast(err.message); }
   if (date !== (state.historyDate || state.date)) return;
   const notes = new Map(data.notes.map((n) => [n.id, n]));
+  // Each version's text before it: the previous version of the same note (or the summary).
+  const before = new Map(), prev = new Map();
+  for (const r of [...data.revisions].reverse()) {
+    const k = r.note_id ?? "summary";
+    before.set(r.id, prev.get(k) ?? "");
+    prev.set(k, r.body);
+  }
   const label = (r) => r.note_id == null ? "The day's summary" : `Note from ${notes.get(r.note_id) ? clock(notes.get(r.note_id).created_at) : "earlier"}`;
   // The newest version of something still there is what's on the page: nothing to restore.
   const latest = new Set();
@@ -680,7 +687,7 @@ async function loadHistory() {
         h("span", { class: `badge ${r.event || "edited"}` }, badge)),
       h("div", { class: "version-what" }, label(r), isLatest && h("span", { class: "current-tag" }, " · current")),
       r.event === "deleted" ? h("div", { class: "diff gone" }, r.body.length > 300 ? r.body.slice(0, 300) + " …" : r.body)
-        : diffEl(r.event === "created" ? "" : r.before, r.body),
+        : diffEl(r.event === "created" ? "" : before.get(r.id), r.body),
       !isLatest && h("button", { class: "btn small", onclick: () => restoreVersion(r) },
         r.event === "deleted" ? "Restore this note" : "Restore this version"));
   }) : [h("div", { class: "hint" }, "No versions yet — they're saved as you write.")]));

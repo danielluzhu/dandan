@@ -275,19 +275,12 @@ async function afterSave(date, body, payload) {
   return json({ ...payload, errors: sync.errors || [], created: sync.created || [] });
 }
 
-/* A day's history, newest first. Each version carries the one before it (of the same note
-   or summary) so the page can show what changed. */
+/* A day's history, newest first. (The page diffs each version against the one before it of
+   the same note or summary; it works that out itself rather than getting every text twice.) */
 function history(date) {
-  const revs = db.query("SELECT * FROM revisions WHERE date = ? ORDER BY id").all(date);
-  const prev = new Map();
-  const out = revs.map((r) => {
-    const key = r.note_id ?? "summary";
-    const before = prev.get(key);
-    prev.set(key, r.body);
-    return { ...r, before: before ?? "" };
-  });
-  const notes = db.query("SELECT id, created_at, deleted_at, body FROM notes WHERE date = ?").all(date);
-  return { revisions: out.reverse(), notes };
+  const revisions = db.query("SELECT * FROM revisions WHERE date = ? ORDER BY id DESC").all(date);
+  const notes = db.query("SELECT id, created_at, deleted_at FROM notes WHERE date = ?").all(date);
+  return { revisions, notes };
 }
 
 /* Put a note (or the summary) back the way a version had it. A deleted note comes back too. */

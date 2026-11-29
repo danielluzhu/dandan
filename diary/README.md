@@ -71,7 +71,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now dz-diary
 | POST | `/api/entries/:date/notes` | new note `{body, journal_id?, extract?, link?}`, stamped now (no `journal_id` = the Daily journal) |
 | PUT, DELETE | `/api/notes/:id` | save `{body, extract?, link?}`; DELETE keeps it in history |
 | PATCH | `/api/notes/:id` | `{project_id}` or `{auto: true}` sets its project; `{journal_id}` moves it to a journal (null = Daily journal) |
-| GET | `/api/entries/:date/history` | versions, newest first, each with the text `before` it |
+| GET | `/api/entries/:date/history` | `{revisions, notes}`: versions, newest first (the page diffs each against the previous version of the same note or summary) |
 | POST | `/api/revisions/:id/restore` | put a note or the summary back as that version had it |
 | GET | `/api/entries/:date/todos` | the day's to-dos, live from the to-do list |
 | PATCH | `/api/todos/:id` | `{done}` — passed through to the to-do list |
