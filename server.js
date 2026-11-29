@@ -242,65 +242,98 @@ async function handleAdmin(req, url) {
 
 /* ---------- server ---------- */
 
+/**
+ * Text compresses to about a fifth: the home page is ~26KB of HTML and the
+ * stylesheet another ~26KB. Static files are compressed once per version (their
+ * ETag) and kept; pages are small enough to compress on every request.
+ */
+const COMPRESSIBLE = /^(text\/|application\/(javascript|json)|image\/svg)/;
+const gzipped = new Map(); // static ETag -> gzipped bytes
+
+async function compress(req, res) {
+  const type = res.headers.get("content-type") || "";
+  if (res.status !== 200 || !res.body || !COMPRESSIBLE.test(type) || res.headers.has("content-encoding")) return res;
+  const headers = new Headers(res.headers);
+  headers.append("vary", "accept-encoding");
+  if (!/\bgzip\b/.test(req.headers.get("accept-encoding") || "")) return new Response(res.body, { status: res.status, headers });
+
+  const etag = res.headers.get("etag");
+  let body = etag && gzipped.get(etag);
+  if (!body) {
+    const raw = new Uint8Array(await res.arrayBuffer());
+    if (raw.length < 1024) return new Response(raw, { status: res.status, headers });
+    body = Bun.gzipSync(raw);
+    if (etag) {
+      if (gzipped.size > 200) gzipped.clear();
+      gzipped.set(etag, body);
+    }
+  }
+  headers.set("content-encoding", "gzip");
+  headers.delete("content-length");
+  return new Response(body, { status: res.status, headers });
+}
+
+async function respond(req, srv) {
+  const url = new URL(req.url);
+  const ip = req.headers.get("x-forwarded-for")?.split(",")[0].trim() || srv.requestIP(req)?.address || "unknown";
+
+  try {
+    if (url.pathname === "/login" && req.method === "POST") return await handleLogin(req);
+    if (url.pathname === "/logout" && req.method === "POST") {
+      return redirect("/", { "set-cookie": "dandan_admin=; Path=/; HttpOnly; Max-Age=0" });
+    }
+    if (url.pathname === "/list" || url.pathname.startsWith("/list/")) return await handleList(req, url);
+    if (url.pathname.startsWith("/admin")) return await handleAdmin(req, url);
+
+    if (url.pathname === "/signup" && req.method === "POST") return await handleSignup(req, ip);
+
+    if (url.pathname === "/") {
+      return html(homePage({
+        upcoming: upcomingEvents(),
+        ideas: undatedEvents(),
+        past: pastEvents(),
+        thanks: url.searchParams.get("thanks") === "1",
+        // Already unlocked? Then the events page is worth offering too.
+        admin: isAdmin(req),
+      }), 200, { "cache-control": "no-store" });
+    }
+
+    if (url.pathname === "/health") {
+      return Response.json({ ok: true, events: allEvents().length, lastSync: syncStatus().at });
+    }
+
+    // Static assets. `bun run recap` writes into img/recaps/, one level further down.
+    if (/^\/(img\/(recaps\/)?)?[a-z0-9._-]+\.(css|js|png|jpg|jpeg|svg|ico|webp)$/i.test(url.pathname)) {
+      const file = Bun.file(new URL("." + url.pathname, PUBLIC_DIR));
+      if (await file.exists()) {
+        // Hashed ?v= URLs can be cached hard. Event photos under img/ are linked without
+        // one and change about never, so a day is fine. Anything else unversioned must
+        // revalidate, or an edit to styles.css sits behind a stale copy — but with a
+        // validator, so revalidating costs a 304 rather than the whole file again.
+        const versioned = url.searchParams.has("v");
+        const etag = `W/"${file.size.toString(36)}-${Math.floor(file.lastModified).toString(36)}"`;
+        const headers = {
+          "cache-control": versioned ? "public, max-age=31536000, immutable"
+            : url.pathname.startsWith("/img/") ? "public, max-age=86400" : "no-cache",
+          etag,
+          "last-modified": new Date(file.lastModified).toUTCString(),
+        };
+        if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
+        return new Response(file, { headers });
+      }
+    }
+
+    return new Response("Not found", { status: 404 });
+  } catch (err) {
+    console.error(err);
+    return new Response("Something went wrong", { status: 500 });
+  }
+}
+
 const server = Bun.serve({
   port: PORT,
   hostname: "0.0.0.0",
-  async fetch(req, srv) {
-    const url = new URL(req.url);
-    const ip = req.headers.get("x-forwarded-for")?.split(",")[0].trim() || srv.requestIP(req)?.address || "unknown";
-
-    try {
-      if (url.pathname === "/login" && req.method === "POST") return await handleLogin(req);
-      if (url.pathname === "/logout" && req.method === "POST") {
-        return redirect("/", { "set-cookie": "dandan_admin=; Path=/; HttpOnly; Max-Age=0" });
-      }
-      if (url.pathname === "/list" || url.pathname.startsWith("/list/")) return await handleList(req, url);
-      if (url.pathname.startsWith("/admin")) return await handleAdmin(req, url);
-
-      if (url.pathname === "/signup" && req.method === "POST") return await handleSignup(req, ip);
-
-      if (url.pathname === "/") {
-        return html(homePage({
-          upcoming: upcomingEvents(),
-          ideas: undatedEvents(),
-          past: pastEvents(),
-          thanks: url.searchParams.get("thanks") === "1",
-          // Already unlocked? Then the events page is worth offering too.
-          admin: isAdmin(req),
-        }), 200, { "cache-control": "no-store" });
-      }
-
-      if (url.pathname === "/health") {
-        return Response.json({ ok: true, events: allEvents().length, lastSync: syncStatus().at });
-      }
-
-      // Static assets. `bun run recap` writes into img/recaps/, one level further down.
-      if (/^\/(img\/(recaps\/)?)?[a-z0-9._-]+\.(css|js|png|jpg|jpeg|svg|ico|webp)$/i.test(url.pathname)) {
-        const file = Bun.file(new URL("." + url.pathname, PUBLIC_DIR));
-        if (await file.exists()) {
-          // Hashed ?v= URLs can be cached hard. Event photos under img/ are linked without
-          // one and change about never, so a day is fine. Anything else unversioned must
-          // revalidate, or an edit to styles.css sits behind a stale copy — but with a
-          // validator, so revalidating costs a 304 rather than the whole file again.
-          const versioned = url.searchParams.has("v");
-          const etag = `W/"${file.size.toString(36)}-${Math.floor(file.lastModified).toString(36)}"`;
-          const headers = {
-            "cache-control": versioned ? "public, max-age=31536000, immutable"
-              : url.pathname.startsWith("/img/") ? "public, max-age=86400" : "no-cache",
-            etag,
-            "last-modified": new Date(file.lastModified).toUTCString(),
-          };
-          if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
-          return new Response(file, { headers });
-        }
-      }
-
-      return new Response("Not found", { status: 404 });
-    } catch (err) {
-      console.error(err);
-      return new Response("Something went wrong", { status: 500 });
-    }
-  },
+  fetch: async (req, srv) => compress(req, await respond(req, srv)),
 });
 
 console.log(`dandan running on http://localhost:${server.port}  (admin at /admin)`);
