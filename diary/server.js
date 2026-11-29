@@ -161,6 +161,8 @@ export function findTodos(text) {
     for (const m of line.matchAll(SENTENCE_RE)) {
       // "didn't have to wait", "no need to bring anything", "never have to cook": not to-dos.
       if (NEGATED_RE.test(line.slice(0, m.index))) continue;
+      // "my to-do list is long" is about the list, not a task.
+      if (/to-?do$/i.test(m[0].slice(0, -m[1].length).trim()) && /^(?:list|lists|app|items?)\b/i.test(m[1])) continue;
       // Cut at a change of thought, and drop end punctuation — an exclamation in a sentence
       // isn't the "!" that marks a to-do urgent.
       const t = m[1].replace(/[,\s]+(?:but|because|since|though|so)\b.*$/i, "").replace(/[\s,!?:]+$/, "").trim();
