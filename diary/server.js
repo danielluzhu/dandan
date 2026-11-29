@@ -219,12 +219,12 @@ async function syncOnce(date, link, today) {
         const was = orphans.find((o) => f.key.startsWith(o.key) || o.key.startsWith(f.key));
         if (was) {
           orphans.splice(orphans.indexOf(was), 1);
-          const [parsed] = (await todoApi("POST", "capture", { text: f.text, dry: true })).items;
+          const [parsed] = (await todoApi("POST", "capture", { text: f.text, dry: true, today: day, default_due: day })).items;
           await todoApi("PATCH", `todos/${was.todo_id}`, { title: parsed?.title || f.text });
           db.query("UPDATE links SET key = ? WHERE id = ?").run(f.key, was.id);
           l = { ...was, key: f.key };
         } else {
-          const { items } = await todoApi("POST", "capture", { text: f.text, default_project_id: f.project_id, default_due: DATE_RE.test(today || "") ? today : undefined, notes: `From Day Log, ${prettyDate(date)}${link ? `\n${link}` : ""}` });
+          const { items } = await todoApi("POST", "capture", { text: f.text, default_project_id: f.project_id, default_due: day, today: day, notes: `From Day Log, ${prettyDate(date)}${link ? `\n${link}` : ""}` });
           if (!items[0]?.todo) continue;
           created.push({ title: items[0].todo.title, project: items[0].project_name });
           l = db.query("INSERT INTO links (date, key, todo_id) VALUES (?, ?, ?) RETURNING *").get(date, f.key, items[0].todo.id);
