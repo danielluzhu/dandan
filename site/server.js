@@ -40,6 +40,18 @@ function throttled(ip) {
   return hits.length > 3;
 }
 
+/* ---------- static: gzip text assets once per edit ---------- */
+
+const COMPRESSIBLE = /\.(html|css|js|svg|json|txt)$/;
+const gzCache = new Map(); // path -> { mtime, body }
+async function gzipped(path, file) {
+  const hit = gzCache.get(path);
+  if (hit && hit.mtime === file.lastModified) return hit.body;
+  const body = Bun.gzipSync(new Uint8Array(await file.arrayBuffer()), { level: 9 });
+  gzCache.set(path, { mtime: file.lastModified, body });
+  return body;
+}
+
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -106,11 +118,18 @@ const server = Bun.serve({
       // a stale copy in the browser until it expires. Revalidate every time
       // instead: unchanged files cost a 304, and edits show up on reload.
       const lastModified = new Date(file.lastModified).toUTCString();
-      const headers = { "cache-control": "no-cache", "last-modified": lastModified };
-      if (req.headers.get("if-modified-since") === lastModified) {
+      const etag = `W/"${file.size.toString(36)}-${file.lastModified.toString(36)}"`;
+      const headers = { "cache-control": "no-cache", "last-modified": lastModified, etag };
+      const inm = req.headers.get("if-none-match");
+      if (inm ? inm === etag : req.headers.get("if-modified-since") === lastModified) {
         return new Response(null, { status: 304, headers });
       }
-      return new Response(file, { headers });
+      if (COMPRESSIBLE.test(path) && /\bgzip\b/.test(req.headers.get("accept-encoding") || "")) {
+        return new Response(await gzipped(path, file), {
+          headers: { ...headers, "content-type": file.type, "content-encoding": "gzip", vary: "accept-encoding" },
+        });
+      }
+      return new Response(file, { headers: COMPRESSIBLE.test(path) ? { ...headers, vary: "accept-encoding" } : headers });
     }
 
     return new Response("Not found", { status: 404 });
