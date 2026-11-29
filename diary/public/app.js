@@ -121,7 +121,7 @@ function saveTarget(t, { extract = false, keepalive = false } = {}) {
       else res = await api("PUT", `notes/${t.note.id}`, { ...payload, body }, { keepalive });
       t.saved = body;
       if (extract) t.extracted = body;
-      if (res.note) { Object.assign(t.note, res.note); t.stamp?.(); }
+      if (res.note) { Object.assign(t.note, res.note, { body }); t.stamp?.(); }
       if (res.day && state.day?.date === date) { Object.assign(state.day, { summary_created_at: res.day.summary_created_at, summary_updated_at: res.day.summary_updated_at }); stampSummary(); }
       if (state.mode === "day" ? date !== state.date : !t.date) return;
       setSaved("Saved");

@@ -249,7 +249,7 @@ async function linkedTodos(date) {
   return { todos, projects: state.projects.filter((p) => pids.has(p.id)) };
 }
 
-function getDay(date) {
+function getDay(date, withNotes = true) {
   const e = db.query("SELECT date, summary, updated_at FROM entries WHERE date = ?").get(date);
   const summarized = db.query("SELECT created_at, updated_at FROM revisions WHERE date = ? AND note_id IS NULL ORDER BY id").all(date);
   return {
@@ -257,11 +257,18 @@ function getDay(date) {
     summary: e?.summary ?? "",
     summary_created_at: summarized[0]?.created_at ?? null,
     summary_updated_at: summarized.at(-1)?.updated_at ?? null,
-    notes: e ? liveNotes(date) : [],
+    notes: e && withNotes ? liveNotes(date) : [],
   };
 }
 
 // Saves while typing keep the text; to-dos are made once a line is finished (`extract`).
+// A save's reply leaves out the text just sent (a long note is tens of KB, on every pause in
+// typing): a note comes back without its body, the summary as just its time stamps.
+const noBody = (n) => n && { ...n, body: undefined };
+function summaryStamps(date) {
+  const { summary_created_at, summary_updated_at } = getDay(date, false);
+  return { date, summary_created_at, summary_updated_at };
+}
 const linkOf = (body) => (typeof body.link === "string" ? body.link.slice(0, 500) : "");
 async function afterSave(date, body, payload) {
   const sync = body.extract ? await syncTodos(date, linkOf(body), body.today) : {};
@@ -398,7 +405,7 @@ async function api(req, url) {
           }
         }
       })();
-      return afterSave(arg, body, { day: getDay(arg) });
+      return afterSave(arg, body, { day: summaryStamps(arg) });
     }
     // A new note, stamped now — in the Daily journal unless `journal_id` names another.
     if (req.method === "POST" && sub === "notes") {
@@ -411,7 +418,7 @@ async function api(req, url) {
         record(arg, n.id, text, "created", at);
         return n;
       })();
-      return afterSave(arg, body, { note: await autoProject(note) });
+      return afterSave(arg, body, { note: noBody(await autoProject(note)) });
     }
     if (req.method === "GET" && sub === "todos") {
       try { return json(await linkedTodos(arg)); }
@@ -432,7 +439,7 @@ async function api(req, url) {
         return n;
       })();
       // The project follows the words once a line is finished, like to-dos do.
-      return afterSave(note.date, body, { note: body.extract ? await autoProject(saved) : saved });
+      return afterSave(note.date, body, { note: noBody(body.extract ? await autoProject(saved) : saved) });
     }
     // Pick the note's project yourself ({project_id}, null for none), or hand it back to {auto: true}.
     // {journal_id} moves it to another journal (null = the Daily journal).
