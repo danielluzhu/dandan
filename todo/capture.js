@@ -71,6 +71,12 @@ export function projectFor(text, projects) {
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
+// YYYY-MM-DD for a real calendar date, else null.
+const realDate = (y, m, d) => {
+  const t = new Date(y, m - 1, d);
+  return t.getFullYear() === y && t.getMonth() === m - 1 && t.getDate() === d ? iso(t) : null;
+};
+
 /* Due date phrases, removed from the title once read. Order matters: longer phrases first. */
 function takeDue(text, today) {
   const at = (days) => { const d = new Date(today); d.setDate(d.getDate() + days); return iso(d); };
@@ -85,16 +91,20 @@ function takeDue(text, today) {
       const n = WEEKDAYS.findIndex((w) => w.startsWith(name.slice(0, 3)));
       return at((n - today.getDay() + 7) % 7 || 7);
     }],
-    [/\b(?:by |on |due )?(\d{4}-\d{2}-\d{2})\b/, (m) => m[1]],
+    [/\b(?:by |on |due )?(\d{4}-\d{2}-\d{2})\b/, (m) => realDate(...m[1].split("-").map(Number))],
+    // "11/20": that day this year, or next year once it's passed. Not a real date ("13/45",
+    // "2/30") → left in the title rather than rolled over into some other month.
     [/\b(?:by |on |due )?(\d{1,2})\/(\d{1,2})\b/, (m) => {
-      const d = new Date(today.getFullYear(), Number(m[1]) - 1, Number(m[2]));
-      if (d < new Date(today.getFullYear(), today.getMonth(), today.getDate())) d.setFullYear(d.getFullYear() + 1);
-      return iso(d);
+      const [mo, day] = [Number(m[1]), Number(m[2])];
+      let y = today.getFullYear();
+      if (new Date(y, mo - 1, day) < new Date(y, today.getMonth(), today.getDate())) y++;
+      return realDate(y, mo, day) || (mo === 2 && day === 29 ? realDate(y + (4 - (y % 4)), 2, 29) : null);
     }],
   ];
   for (const [re, fn] of rules) {
     const m = text.match(re);
-    if (m) return { due: fn(m), text: (text.slice(0, m.index) + text.slice(m.index + m[0].length)) };
+    const due = m && fn(m);
+    if (due) return { due, text: (text.slice(0, m.index) + text.slice(m.index + m[0].length)) };
   }
   return { due: null, text };
 }
