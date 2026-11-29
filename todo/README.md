@@ -87,11 +87,11 @@ sudo systemctl daemon-reload && sudo systemctl enable --now dz-todo
 
 | Method | Path | |
 |---|---|---|
-| GET | `/api/state` | all projects (with open/total counts) and todos |
+| GET | `/api/state` | all projects (with open/total counts) and todos. JSON GETs carry an ETag (304 when unchanged) and go out gzipped |
 | GET, POST | `/api/projects` | list / create `{name, description?, color?, parent_id?, keywords?}` |
 | GET, PATCH, DELETE | `/api/projects/:id` | PATCH also takes `{archived}`; projects carry `archived` (1 if it or a parent is archived) |
 | GET, POST | `/api/todos` | list / create `{title, notes?, label?, project_id?, section_id?, parent_id?, due_date?}` |
-| GET, PATCH, DELETE | `/api/todos/:id` | PATCH also takes `{done, today?}`, `{waiting_since, remind_on}` (pending; null both to stop) (completing a task with `repeat` like `"1 month"` makes its next copy, dated from `today`); todos carry `images: [{id, name, type, size}]`, POST takes `image_ids` (Undo) |
+| GET, PATCH, DELETE | `/api/todos/:id` | PATCH also takes `{done, today?}`, `{waiting_since, remind_on}` (pending; null both to stop) (completing a task with `repeat` like `"1 month"` makes its next copy, dated from `today`, and returns it as `repeat_next`); todos carry `images: [{id, name, type, size}]`, POST takes `image_ids` (Undo) |
 | POST | `/api/todos/:id/images` | the image's bytes as the body, its type as `content-type`, `x-name` its file name |
 | GET, PATCH, DELETE | `/api/images/:id` | GET the bytes; DELETE removes it (kept a day); PATCH `{todo_id}` puts a removed one back |
 | POST | `/api/capture` | free-form `{text, notes?, project_id?, default_project_id?, default_due?, today?, choices?, dry?}` → `{items}`; one task per line, “tomorrow”/“friday” count from `today` (else `default_due`, else the server's date), `project_id` takes untagged lines, `choices[i]` (`{project_id?, section_id?, label?}`) overrides line i, `dry` only previews |
