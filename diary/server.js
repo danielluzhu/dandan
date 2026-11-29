@@ -220,7 +220,9 @@ async function syncOnce(date, link, today) {
         if (was) {
           orphans.splice(orphans.indexOf(was), 1);
           const [parsed] = (await todoApi("POST", "capture", { text: f.text, dry: true, today: day, default_due: day })).items;
-          await todoApi("PATCH", `todos/${was.todo_id}`, { title: parsed?.title || f.text });
+          // A to-do deleted on the to-do list stays deleted: the line keeps its link (so it
+          // isn't re-added), and there's nothing to rename.
+          await todoApi("PATCH", `todos/${was.todo_id}`, { title: parsed?.title || f.text }).catch((e) => { if (e.status !== 404) throw e; });
           db.query("UPDATE links SET key = ? WHERE id = ?").run(f.key, was.id);
           l = { ...was, key: f.key };
         } else {
