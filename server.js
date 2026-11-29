@@ -271,8 +271,8 @@ const server = Bun.serve({
         return Response.json({ ok: true, events: allEvents().length, lastSync: syncStatus().at });
       }
 
-      // Static assets
-      if (/^\/(img\/)?[a-z0-9._-]+\.(css|js|png|jpg|jpeg|svg|ico|webp)$/i.test(url.pathname)) {
+      // Static assets. `bun run recap` writes into img/recaps/, one level further down.
+      if (/^\/(img\/(recaps\/)?)?[a-z0-9._-]+\.(css|js|png|jpg|jpeg|svg|ico|webp)$/i.test(url.pathname)) {
         const file = Bun.file(new URL("." + url.pathname, PUBLIC_DIR));
         if (await file.exists()) {
           // Hashed ?v= URLs can be cached hard; anything requested without one must not be,
