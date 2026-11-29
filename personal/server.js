@@ -4,8 +4,13 @@ const PORT = Number(process.env.PERSONAL_PORT || 3002);
 const PUBLIC_DIR = new URL("./public/", import.meta.url);
 const EVENTS_DB = new URL("../data/events.db", import.meta.url).pathname;
 
-/* The events site owns this database; we only ever read from it. */
-const db = new Database(EVENTS_DB, { readonly: true });
+/* The events site owns this database; we only ever read from it. Open it lazily so a
+   missing or locked file hides the hosting section instead of crashing the whole site. */
+let _db = null;
+function eventsDb() {
+  if (!_db) _db = new Database(EVENTS_DB, { readonly: true });
+  return _db;
+}
 
 const CATEGORY_LABEL = {
   mahjong: "Mahjong", hikes: "Hikes", film: "Film Night", cabin: "Cabin Trips",
@@ -13,6 +18,7 @@ const CATEGORY_LABEL = {
 };
 
 function hostingStats() {
+  const db = eventsDb();
   const totals = db
     .query("SELECT COUNT(*) events, COALESCE(SUM(going_count),0) rsvps FROM events WHERE hidden = 0")
     .get();
@@ -24,7 +30,7 @@ function hostingStats() {
 }
 
 function recentEvents(limit = 8) {
-  return db
+  return eventsDb()
     .query(
       `SELECT title, category, start_date, image_url, image_thumb, going_count, location
        FROM events
