@@ -41,9 +41,10 @@ function recentEvents(limit = 8) {
     .map((e) => ({ ...e, label: CATEGORY_LABEL[e.category] || e.category }));
 }
 
-const json = (body) =>
-  new Response(JSON.stringify(body), {
-    headers: { "content-type": "application/json", "cache-control": "public, max-age=300" },
+const json = (req, body) =>
+  maybeGzip(req, JSON.stringify(body), {
+    "content-type": "application/json",
+    "cache-control": "public, max-age=300",
   });
 
 /* Link-preview scrapers (Instagram, iMessage, Slack) ignore a relative og:image, so the
@@ -60,9 +61,26 @@ function originOf(req) {
 async function serveIndex(req) {
   const file = Bun.file(PUBLIC_PATH + "index.html");
   const html = (await file.text()).replace(/(<meta property="og:(?:image|url)" content=")\//g, `$1${originOf(req)}/`);
-  return new Response(html, {
-    headers: { "content-type": "text/html;charset=utf-8", "cache-control": "no-cache" },
-  });
+  const headers = { "content-type": "text/html;charset=utf-8", "cache-control": "no-cache" };
+  return maybeGzip(req, html, headers); // per-host, so not cached; ~0.1 ms
+}
+
+/* gzip text responses (HTML, CSS, JS, JSON). Static files are compressed once per
+   mtime and kept in memory; the whole public folder is a few KB of text. */
+const gzCache = new Map();
+const wantsGzip = (req) => /\bgzip\b/.test(req.headers.get("accept-encoding") || "");
+const isText = (type) => /^(text\/|application\/(json|javascript))/.test(type || "");
+
+function maybeGzip(req, body, headers, cacheKey) {
+  if (!isText(headers["content-type"])) return new Response(body, { headers });
+  headers.vary = headers.vary ? `${headers.vary}, Accept-Encoding` : "Accept-Encoding";
+  if (!wantsGzip(req)) return new Response(body, { headers });
+  let gz = cacheKey && gzCache.get(cacheKey);
+  if (!gz) {
+    gz = Bun.gzipSync(typeof body === "string" ? body : new Uint8Array(body));
+    if (cacheKey) gzCache.set(cacheKey, gz);
+  }
+  return new Response(gz, { headers: { ...headers, "content-encoding": "gzip" } });
 }
 
 const notFound = () => new Response("Not found", { status: 404 });
@@ -75,10 +93,10 @@ const server = Bun.serve({
 
     if (url.pathname === "/api/hosting") {
       try {
-        return json({ stats: hostingStats(), recent: recentEvents() });
+        return json(req, { stats: hostingStats(), recent: recentEvents() });
       } catch {
         // The events DB may be mid-write or absent; the page degrades without it.
-        return json({ stats: null, recent: [] });
+        return json(req, { stats: null, recent: [] });
       }
     }
 
@@ -114,7 +132,8 @@ const server = Bun.serve({
       if (req.headers.get("if-modified-since") === lastModified) {
         return new Response(null, { status: 304, headers });
       }
-      return new Response(file, { headers });
+      if (!isText(file.type)) return new Response(file, { headers });
+      return maybeGzip(req, await file.arrayBuffer(), headers, `${path}:${file.lastModified}`);
     }
     return notFound();
   },
