@@ -134,23 +134,24 @@ function takeRepeat(text) {
 
 const parseISO = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
 // One step of a rule on from a YYYY-MM-DD date. Months and years keep the day of the month,
-// or the month's last day when it's shorter (Jan 31 → Feb 28).
-function step(date, rule) {
+// or the month's last day when it's shorter (Jan 31 → Feb 28). `anchor` is the day the series
+// is really on, so a short month doesn't stick: Jan 31 → Feb 28 → Mar 31, not Mar 28.
+function step(date, rule, anchor) {
   const [, n0, unit] = rule.match(REPEAT_RE);
   const n = Number(n0);
   const d = parseISO(date);
   if (unit === "day" || unit === "week") { d.setDate(d.getDate() + n * (unit === "week" ? 7 : 1)); return iso(d); }
   const months = unit === "year" ? 12 * n : n;
-  const day = d.getDate();
+  const day = Math.max(d.getDate(), anchor || 0);
   const out = new Date(d.getFullYear(), d.getMonth() + months, 1);
   out.setDate(Math.min(day, new Date(out.getFullYear(), out.getMonth() + 1, 0).getDate()));
   return iso(out);
 }
 // When the next copy is due: a step on from this one's due date, and after today — a task
 // done late doesn't come back already overdue.
-export function nextDue(due, rule, today = iso(new Date())) {
-  let next = step(due || today, rule);
-  for (let i = 0; next <= today && i < 5000; i++) next = step(next, rule);
+export function nextDue(due, rule, today = iso(new Date()), anchor = null) {
+  let next = step(due || today, rule, anchor);
+  for (let i = 0; next <= today && i < 5000; i++) next = step(next, rule, anchor);
   return next;
 }
 

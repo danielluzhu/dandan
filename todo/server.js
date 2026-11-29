@@ -62,6 +62,10 @@ if (!db.query("SELECT 1 FROM pragma_table_info('todos') WHERE name = 'repeat_nex
   db.exec("ALTER TABLE todos ADD COLUMN repeat_next_id INTEGER");
 // Pending: a task you're waiting on (a delivery, a reply). `waiting_since` is the day it went
 // pending, `remind_on` the day it comes back to ask whether it's still pending.
+// A monthly/yearly series' real day of the month (31 for "the 31st"), carried from copy to
+// copy so a short month (Feb 28) doesn't pull every later one back to the 28th.
+if (!db.query("SELECT 1 FROM pragma_table_info('todos') WHERE name = 'repeat_day'").get())
+  db.exec("ALTER TABLE todos ADD COLUMN repeat_day INTEGER");
 for (const col of ["waiting_since", "remind_on"])
   if (!db.query("SELECT 1 FROM pragma_table_info('todos') WHERE name = ?").get(col))
     db.exec(`ALTER TABLE todos ADD COLUMN ${col} TEXT`);
@@ -287,9 +291,10 @@ function repeatOnDone(before, row, today) {
   if (row.done && !before.done && row.repeat) {
     const live = row.repeat_next_id != null && db.query("SELECT 1 FROM todos WHERE id = ?").get(row.repeat_next_id);
     if (live) return row;
+    const anchor = row.repeat_day ?? (row.due_date ? Number(row.due_date.slice(8)) : null);
     const next = insert("todos", {
-      title: row.title, notes: row.notes, label: row.label, repeat: row.repeat,
-      due_date: nextDue(row.due_date, row.repeat, today),
+      title: row.title, notes: row.notes, label: row.label, repeat: row.repeat, repeat_day: anchor,
+      due_date: nextDue(row.due_date, row.repeat, today, anchor),
       project_id: row.project_id, section_id: row.section_id, parent_id: row.parent_id,
     });
     return update("todos", row.id, { repeat_next_id: next.id });
@@ -498,6 +503,9 @@ async function api(req, url) {
         const existing = db.query("SELECT * FROM todos WHERE id = ?").get(id);
         if (!existing) return notFound();
         const fields = fitSection(fitParent(cleanTodo(body, true), existing), existing);
+        // A new due date or rule starts the series over from that date's own day.
+        if (("due_date" in fields && fields.due_date !== existing.due_date) || ("repeat" in fields && fields.repeat !== existing.repeat))
+          fields.repeat_day = null;
         const updated = db.transaction(() => {
           const row = update("todos", id, fields);
           // Children travel with their North Star.

@@ -22,7 +22,7 @@ A to-do list app on port **1242** — tasks, projects, and labels.
   every 2 weeks, monthly, every 3 or 6 months, yearly, or *Custom…* like “10 days”), or write it in
   free-form notes and Day Log: “pay rent every month on 12/1”, “water plants every other day”,
   “gym every monday”, “dentist yearly”. Completing one makes the next copy, due one step on from
-  its due date (and never already overdue); Jan 31 monthly goes to Feb 28. Undo takes it back.
+  its due date (and never already overdue); Jan 31 monthly goes to Feb 28, then back to Mar 31 (the series remembers its day; changing a copy's date starts it over from there). Undo takes it back.
 - **Images**: open a task and *📎 Attach image*, paste one (⌘V / Ctrl+V) into the editor, or drop
   image files onto it. Tasks show small thumbnails; click one to see it big (← / → to step
   through, *Open full size* for the original). Hover a thumbnail in the editor for × to remove it
