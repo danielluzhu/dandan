@@ -1,0 +1,290 @@
+import { Database } from "bun:sqlite";
+import AIRPORTS from "./airports.json";
+
+const PORT = Number(process.env.DANABOUTS_PORT || 4040);
+const PUBLIC_DIR = new URL("./public/", import.meta.url);
+const DB_PATH = process.env.DANABOUTS_DB || new URL("../data/danabouts.db", import.meta.url).pathname;
+
+const db = new Database(DB_PATH, { create: true });
+db.exec("PRAGMA journal_mode = WAL;");
+db.exec(`
+  -- Only what places you need: no confirmation codes, seats or notes from the export.
+  CREATE TABLE IF NOT EXISTS flights (
+    id         INTEGER PRIMARY KEY,
+    key        TEXT NOT NULL UNIQUE,
+    date       TEXT NOT NULL,
+    airline    TEXT NOT NULL DEFAULT '',
+    flight     TEXT NOT NULL DEFAULT '',
+    origin     TEXT NOT NULL,
+    dest       TEXT NOT NULL,
+    dep_at     TEXT,
+    arr_at     TEXT,
+    arr_date   TEXT NOT NULL,
+    canceled   INTEGER NOT NULL DEFAULT 0,
+    source     TEXT NOT NULL DEFAULT 'flighty',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  -- Places you got to without flying (a drive, a train). end_date NULL: until your next flight.
+  CREATE TABLE IF NOT EXISTS stays (
+    id         INTEGER PRIMARY KEY,
+    city       TEXT NOT NULL,
+    country    TEXT NOT NULL DEFAULT '',
+    start_date TEXT NOT NULL,
+    end_date   TEXT,
+    note       TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  -- Where you were each day, rebuilt from flights and stays whenever either changes.
+  CREATE TABLE IF NOT EXISTS days (
+    date    TEXT PRIMARY KEY,
+    city    TEXT NOT NULL,
+    country TEXT NOT NULL DEFAULT '',
+    code    TEXT,
+    kind    TEXT NOT NULL,
+    flights TEXT NOT NULL DEFAULT '[]'
+  );
+`);
+
+class BadRequest extends Error {}
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const json = (body, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+const airport = (code) => {
+  const a = AIRPORTS[code];
+  return a ? { code, airport: a[0], city: a[1], country: a[2] } : { code, airport: code, city: code, country: "" };
+};
+
+function addDays(iso, n) {
+  const d = new Date(iso + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+// The server runs on UTC; the page sends its own today.
+const localToday = () => new Date().toISOString().slice(0, 10);
+
+/* ---------- Flighty import ---------- */
+
+function parseCSV(text) {
+  const rows = []; let row = [], field = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { field += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else field += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ",") { row.push(field); field = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(field); rows.push(row); row = []; field = "";
+    } else field += c;
+  }
+  if (field || row.length) { row.push(field); rows.push(row); }
+  return rows.filter((r) => r.some((f) => f.trim()));
+}
+
+// "2024-03-15", "2024-03-15T08:23", "2024-03-15 08:23:00" or "3/15/2024" → "2024-03-15".
+function isoDate(s) {
+  s = (s || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  return m ? `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}` : null;
+}
+
+// Flighty's export has one row per flight; its column names are matched loosely so a renamed
+// column (or another app's export) still works.
+const COLUMNS = {
+  date: ["date", "departuredate"],
+  airline: ["airline"],
+  flight: ["flight", "flightnumber"],
+  from: ["from", "origin", "departureairport"],
+  to: ["to", "destination", "arrivalairport"],
+  canceled: ["canceled", "cancelled"],
+  diverted: ["divertedto"],
+  dep: ["gatedepartureactual", "takeoffactual", "gatedeparturescheduled", "takeoffscheduled"],
+  arr: ["gatearrivalactual", "landingactual", "gatearrivalscheduled", "landingscheduled"],
+  id: ["flightflightyid", "flightyid", "id"],
+};
+
+function readFlights(text) {
+  const [head, ...rows] = parseCSV(text.replace(/^﻿/, ""));
+  if (!head) throw new BadRequest("That file is empty.");
+  const norm = head.map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ""));
+  const cols = Object.fromEntries(Object.entries(COLUMNS).map(([k, names]) =>
+    [k, names.map((n) => norm.indexOf(n)).filter((i) => i >= 0)]));
+  if (!cols.date.length || !cols.from.length || !cols.to.length)
+    throw new BadRequest("That doesn't look like a Flighty export — it needs Date, From and To columns.");
+
+  const get = (r, k) => cols[k].map((i) => (r[i] || "").trim()).find(Boolean) || "";
+  const out = [], bad = [];
+  rows.forEach((r, n) => {
+    const date = isoDate(get(r, "date"));
+    const origin = get(r, "from").toUpperCase(), planned = get(r, "to").toUpperCase();
+    const diverted = get(r, "diverted").toUpperCase();
+    if (!date || !/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(planned)) return bad.push(n + 2);
+    const dest = /^[A-Z]{3}$/.test(diverted) ? diverted : planned;
+    const airline = get(r, "airline"), flight = get(r, "flight");
+    const dep = get(r, "dep") || null, arr = get(r, "arr") || null;
+    const id = get(r, "id");
+    out.push({
+      key: id ? "flighty:" + id : ["row", date, airline, flight, origin, planned].join("|"),
+      date, airline, flight, origin, dest, dep_at: dep, arr_at: arr,
+      // A flight that lands after midnight puts you there the next day.
+      arr_date: (arr && isoDate(arr)) || date,
+      canceled: /^(true|yes|1)$/i.test(get(r, "canceled")) ? 1 : 0,
+    });
+  });
+  return { flights: out, bad };
+}
+
+function importFlights(text) {
+  const { flights, bad } = readFlights(text);
+  const existing = db.query("SELECT key FROM flights");
+  const known = new Set(existing.all().map((r) => r.key));
+  const upsert = db.query(`INSERT INTO flights (key, date, airline, flight, origin, dest, dep_at, arr_at, arr_date, canceled)
+    VALUES ($key, $date, $airline, $flight, $origin, $dest, $dep_at, $arr_at, $arr_date, $canceled)
+    ON CONFLICT(key) DO UPDATE SET date = $date, airline = $airline, flight = $flight, origin = $origin, dest = $dest,
+      dep_at = $dep_at, arr_at = $arr_at, arr_date = $arr_date, canceled = $canceled`);
+  let added = 0, updated = 0;
+  db.transaction(() => {
+    for (const f of flights) {
+      upsert.run(Object.fromEntries(Object.entries(f).map(([k, v]) => ["$" + k, v])));
+      known.has(f.key) ? updated++ : added++;
+      known.add(f.key);
+    }
+  })();
+  return { added, updated, skipped: bad.length, skippedRows: bad.slice(0, 10) };
+}
+
+/* ---------- the day-by-day record ---------- */
+
+/* Each day is where you went to sleep: the last flight that landed by then, unless a stay you
+   added covers it. Stays end on their end date, or — without one — the day before your next
+   flight leaves. */
+function rebuildDays(today = localToday()) {
+  const flights = db.query("SELECT * FROM flights WHERE canceled = 0 ORDER BY arr_date, COALESCE(arr_at, ''), date, id").all();
+  const stays = db.query("SELECT * FROM stays ORDER BY created_at, id").all();
+  const departures = db.query("SELECT DISTINCT date FROM flights WHERE canceled = 0 ORDER BY date").all().map((r) => r.date);
+
+  const starts = [...flights.map((f) => f.date), ...stays.map((s) => s.start_date)].sort();
+  const rows = [];
+  if (starts.length) {
+    const ends = [today, ...flights.map((f) => f.arr_date), ...stays.map((s) => s.end_date || s.start_date)].sort();
+    const last = ends[ends.length - 1];
+    const stayEnd = (s) => s.end_date || (departures.find((d) => d > s.start_date) ? addDays(departures.find((d) => d > s.start_date), -1) : last);
+    const leaving = new Map();
+    for (const f of db.query("SELECT id, date FROM flights WHERE canceled = 0 ORDER BY COALESCE(dep_at, ''), id").all())
+      leaving.set(f.date, [...(leaving.get(f.date) || []), f.id]);
+
+    // Before anything has landed, you're wherever your first flight leaves from.
+    const first = db.query("SELECT origin, date FROM flights WHERE canceled = 0 ORDER BY date, COALESCE(dep_at, ''), id LIMIT 1").get();
+    let i = 0, here = null;
+    for (let d = starts[0]; d <= last; d = addDays(d, 1)) {
+      if (!here && first && first.date <= d) here = airport(first.origin);
+      while (i < flights.length && flights[i].arr_date <= d) here = airport(flights[i++].dest);
+      const stay = stays.filter((s) => s.start_date <= d && d <= stayEnd(s)).pop();
+      const place = stay ? { code: null, city: stay.city, country: stay.country } : here;
+      if (!place) continue;
+      const out = leaving.get(d) || [];
+      rows.push([d, place.city, place.country, place.code, stay ? "stay" : out.length ? "flight" : "auto", JSON.stringify(out)]);
+    }
+  }
+  const insert = db.query("INSERT INTO days (date, city, country, code, kind, flights) VALUES (?, ?, ?, ?, ?, ?)");
+  db.transaction(() => {
+    db.exec("DELETE FROM days");
+    for (const r of rows) insert.run(...r);
+  })();
+}
+
+function state(today) {
+  rebuildDays(today);
+  const flights = db.query("SELECT id, date, airline, flight, origin, dest, dep_at, arr_at, arr_date, canceled, source FROM flights ORDER BY date, COALESCE(dep_at, ''), id").all()
+    .map((f) => ({ ...f, from: airport(f.origin), to: airport(f.dest) }));
+  const days = db.query("SELECT * FROM days ORDER BY date").all().map((d) => ({ ...d, flights: JSON.parse(d.flights) }));
+  return { flights, stays: db.query("SELECT * FROM stays ORDER BY start_date").all(), days };
+}
+
+function cleanStay(b) {
+  let city = String(b.city || "").trim().slice(0, 100), country = String(b.country || "").trim().slice(0, 100);
+  // An airport code is enough: "LAX" → Los Angeles, United States.
+  if (/^[A-Za-z]{3}$/.test(city) && AIRPORTS[city.toUpperCase()] && !country) ({ city, country } = airport(city.toUpperCase()));
+  if (!city) throw new BadRequest("Where were you?");
+  if (!DATE_RE.test(b.start_date || "")) throw new BadRequest("Pick the day you got there.");
+  const end = b.end_date || null;
+  if (end && (!DATE_RE.test(end) || end < b.start_date)) throw new BadRequest("The last day can't be before the first.");
+  return { city, country, start_date: b.start_date, end_date: end, note: String(b.note || "").slice(0, 500) };
+}
+
+function addFlight(b) {
+  const origin = String(b.from || "").trim().toUpperCase(), dest = String(b.to || "").trim().toUpperCase();
+  if (!DATE_RE.test(b.date || "")) throw new BadRequest("Pick the flight's date.");
+  for (const c of [origin, dest]) if (!AIRPORTS[c]) throw new BadRequest(`“${c || "?"}” isn't an airport code I know.`);
+  const arr_date = DATE_RE.test(b.arr_date || "") && b.arr_date >= b.date ? b.arr_date : b.date;
+  const flight = String(b.flight || "").trim().slice(0, 20);
+  return db.query(`INSERT INTO flights (key, date, flight, origin, dest, arr_date, source) VALUES (?, ?, ?, ?, ?, ?, 'manual') RETURNING id`)
+    .get(`manual:${crypto.randomUUID()}`, b.date, flight, origin, dest, arr_date);
+}
+
+/* ---------- HTTP ---------- */
+
+async function api(req, url) {
+  const m = req.method, p = url.pathname.slice(5);
+  const today = DATE_RE.test(url.searchParams.get("today") || "") ? url.searchParams.get("today") : localToday();
+  const body = () => req.json().catch(() => { throw new BadRequest("Bad JSON"); });
+  let mm;
+
+  if (p === "state" && m === "GET") return json(state(today));
+  if (p === "where" && m === "GET") {
+    const date = url.searchParams.get("date") || today;
+    rebuildDays(today);
+    const d = db.query("SELECT * FROM days WHERE date = ?").get(date);
+    return json(d ? { ...d, flights: JSON.parse(d.flights) } : { date, city: null });
+  }
+  if (p === "import" && m === "POST") {
+    const text = await req.text();
+    if (text.length > 20_000_000) throw new BadRequest("That file is too big.");
+    return json(importFlights(text));
+  }
+  if (p === "flights" && m === "POST") return json(addFlight(await body()));
+  if ((mm = p.match(/^flights\/(\d+)$/)) && m === "DELETE") {
+    db.query("DELETE FROM flights WHERE id = ?").run(Number(mm[1]));
+    return json({ ok: true });
+  }
+  if (p === "stays" && m === "POST") {
+    const s = cleanStay(await body());
+    return json(db.query("INSERT INTO stays (city, country, start_date, end_date, note) VALUES ($city, $country, $start_date, $end_date, $note) RETURNING *")
+      .get(Object.fromEntries(Object.entries(s).map(([k, v]) => ["$" + k, v]))));
+  }
+  if ((mm = p.match(/^stays\/(\d+)$/)) && m === "DELETE") {
+    db.query("DELETE FROM stays WHERE id = ?").run(Number(mm[1]));
+    return json({ ok: true });
+  }
+  return json({ error: "Not found" }, 404);
+}
+
+const server = Bun.serve({
+  port: PORT,
+  hostname: "0.0.0.0",
+  async fetch(req) {
+    const url = new URL(req.url);
+    if (url.pathname.startsWith("/api/")) {
+      try {
+        return await api(req, url);
+      } catch (err) {
+        if (err instanceof BadRequest) return json({ error: err.message }, 400);
+        console.error(err);
+        return json({ error: "Server error" }, 500);
+      }
+    }
+
+    const path = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\/+/, "");
+    if (path.includes("..")) return new Response("Not found", { status: 404 });
+    const file = Bun.file(new URL(path, PUBLIC_DIR));
+    if (!(await file.exists())) return new Response("Not found", { status: 404 });
+    return new Response(file, { headers: { "cache-control": "no-cache" } });
+  },
+});
+
+console.log(`danabouts listening on http://localhost:${server.port}`);

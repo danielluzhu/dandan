@@ -1,0 +1,41 @@
+# Danabouts, kept running by systemd.
+#
+#   sudo cp deploy/dz-danabouts.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now dz-danabouts
+#
+# Logs: journalctl -u dz-danabouts -f
+
+[Unit]
+Description=dz-danabouts — where you were each day (port 4040)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/workspace/danabouts
+ExecStart=/home/ubuntu/.bun/bin/bun run /workspace/danabouts/server.js
+
+Restart=always
+RestartSec=2
+
+KillSignal=SIGINT
+TimeoutStopSec=10
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectControlGroups=true
+ProtectKernelTunables=true
+# Reads and writes data/danabouts.db.
+ReadWritePaths=/workspace
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=dz-danabouts
+
+[Install]
+WantedBy=multi-user.target

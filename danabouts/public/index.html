@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Danabouts</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="page">
+    <header class="top">
+      <h1><span class="logo" aria-hidden="true"></span>Danabouts</h1>
+      <label class="btn primary" title="Flighty → Settings → export your flights as a CSV">
+        Upload Flighty CSV<input type="file" id="file" accept=".csv,text/csv" hidden>
+      </label>
+    </header>
+
+    <section id="now" class="card now"></section>
+
+    <section class="card lookup">
+      <label for="when">Where was I on</label>
+      <input type="date" id="when">
+      <span id="answer" class="answer"></span>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Year</h2>
+        <div class="year-nav">
+          <button class="icon-btn" id="prev-year" aria-label="Previous year">‹</button>
+          <span id="year-label"></span>
+          <button class="icon-btn" id="next-year" aria-label="Next year">›</button>
+        </div>
+      </div>
+      <div id="calendar" class="calendar"></div>
+      <div id="totals" class="totals"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Timeline</h2>
+        <button class="btn" id="show-add">+ Add a trip or flight</button>
+      </div>
+      <form id="add" class="add" hidden>
+        <div class="seg" role="tablist">
+          <button type="button" class="on" data-kind="stay">Somewhere without flying</button>
+          <button type="button" data-kind="flight">A missing flight</button>
+        </div>
+        <div class="fields" data-for="stay">
+          <input name="city" placeholder="City (or airport code, like LAX)" required>
+          <input name="country" placeholder="Country">
+          <label>From <input type="date" name="start_date" required></label>
+          <label>To <input type="date" name="end_date"></label>
+          <p class="hint">Leave “To” empty to stay there until your next flight.</p>
+        </div>
+        <div class="fields" data-for="flight" hidden>
+          <label>Date <input type="date" name="date"></label>
+          <input name="from" placeholder="From (SFO)" maxlength="3">
+          <input name="to" placeholder="To (JFK)" maxlength="3">
+          <input name="flight" placeholder="Flight (optional)">
+        </div>
+        <div class="add-acts"><button type="button" class="btn" id="cancel-add">Cancel</button><button class="btn primary">Add</button></div>
+      </form>
+      <div id="timeline" class="timeline"></div>
+    </section>
+  </main>
+  <div id="drop" class="drop" hidden><div>Drop your Flighty CSV</div></div>
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>
