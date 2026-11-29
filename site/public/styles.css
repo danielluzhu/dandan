@@ -260,7 +260,9 @@ h2{margin:0;font-size:clamp(2.1rem,6vw,4.2rem);line-height:.98;font-weight:700;l
 .foot-links a:hover{color:var(--accent-2)}
 
 /* ===================== motion ===================== */
-.reveal{opacity:0;transform:translateY(22px);transition:opacity .6s ease,transform .6s ease}
+/* Only hide what JS will reveal: without the inline `js` class (scripts off or blocked)
+   the page would otherwise stay blank. */
+.js .reveal{opacity:0;transform:translateY(22px);transition:opacity .6s ease,transform .6s ease}
 .reveal.in{opacity:1;transform:none}
 .reveal:nth-child(2){transition-delay:.06s}
 .reveal:nth-child(3){transition-delay:.12s}
@@ -271,7 +273,7 @@ h2{margin:0;font-size:clamp(2.1rem,6vw,4.2rem);line-height:.98;font-weight:700;l
 @media(prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
   *{animation:none!important;transition:none!important}
-  .reveal{opacity:1;transform:none}
+  .js .reveal{opacity:1;transform:none}
 }
 
 /* ===================== logos ===================== */
