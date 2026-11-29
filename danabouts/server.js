@@ -234,6 +234,28 @@ function ensureDays(today) {
   return true;
 }
 
+// Gzipped, with an ETag so an unchanged answer is a 304.
+function send(req, body, type, cacheControl = "no-cache") {
+  const data = typeof body === "string" ? Buffer.from(body) : body;
+  const etag = body.etag || `W/"${Bun.hash(data).toString(36)}"`;
+  const headers = { "content-type": type, "cache-control": cacheControl, etag, vary: "accept-encoding" };
+  if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
+  if (data.length > 1024 && /\bgzip\b/.test(req.headers.get("accept-encoding") || ""))
+    return new Response(body.gz || Bun.gzipSync(data), { headers: { ...headers, "content-encoding": "gzip" } });
+  return new Response(data, { headers });
+}
+
+// The whole /api/state answer, kept until the days are rebuilt.
+let stateCache = null;
+function stateBody(today) {
+  ensureDays(today);
+  if (stateCache?.key === builtFor) return stateCache.body;
+  const data = Buffer.from(JSON.stringify(state(today)));
+  const body = Object.assign(data, { etag: `W/"${Bun.hash(data).toString(36)}"`, gz: Bun.gzipSync(data) });
+  stateCache = { key: builtFor, body };
+  return body;
+}
+
 function state(today) {
   ensureDays(today);
   const flights = db.query("SELECT id, date, airline, flight, origin, dest, dep_at, arr_at, arr_date, canceled, source FROM flights ORDER BY date, COALESCE(dep_at, ''), id").all()
@@ -271,7 +293,7 @@ async function api(req, url) {
   const body = () => req.json().catch(() => { throw new BadRequest("Bad JSON"); });
   let mm;
 
-  if (p === "state" && m === "GET") return json(state(today));
+  if (p === "state" && m === "GET") return send(req, stateBody(today), "application/json");
   if (p === "where" && m === "GET") {
     const date = url.searchParams.get("date") || today;
     ensureDays(today);
@@ -300,6 +322,17 @@ async function api(req, url) {
   return json({ error: "Not found" }, 404);
 }
 
+// Page files, read and gzipped once per change on disk.
+const statics = new Map();
+async function staticBody(path, file) {
+  const hit = statics.get(path);
+  if (hit?.mtime === file.lastModified) return hit.body;
+  const data = Buffer.from(await file.arrayBuffer());
+  const body = Object.assign(data, { etag: `W/"${Bun.hash(data).toString(36)}"`, gz: Bun.gzipSync(data) });
+  statics.set(path, { mtime: file.lastModified, body });
+  return body;
+}
+
 const server = Bun.serve({
   port: PORT,
   hostname: "0.0.0.0",
@@ -321,7 +354,7 @@ const server = Bun.serve({
     if (path.includes("..")) return new Response("Not found", { status: 404 });
     const file = Bun.file(new URL(path, PUBLIC_DIR));
     if (!(await file.exists())) return new Response("Not found", { status: 404 });
-    return new Response(file, { headers: { "cache-control": "no-cache" } });
+    return send(req, await staticBody(path, file), file.type);
   },
 });
 
