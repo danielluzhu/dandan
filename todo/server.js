@@ -557,9 +557,24 @@ const server = Bun.serve({
     if (url.pathname.startsWith("/api/")) {
       try {
         const res = await api(req, url);
+        if (res.headers.get("content-type") !== "application/json") return res;
+        const text = await res.text();
         // A GET/PATCH on a missing row returns null from the helpers above.
-        if (res.status === 200 && res.headers.get("content-type") === "application/json" && (await res.clone().text()) === "null") return notFound();
-        return res;
+        if (res.status === 200 && text === "null") return notFound();
+        const headers = new Headers(res.headers);
+        // GETs revalidate: unchanged data is a 304 with no body (the page and Day Log poll /api/state).
+        if (req.method === "GET" && res.status === 200) {
+          const etag = `W/"${Bun.hash(text).toString(36)}"`;
+          headers.set("etag", etag);
+          headers.set("cache-control", "no-cache");
+          if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
+        }
+        if (text.length > 1024 && acceptsGzip(req)) {
+          headers.set("content-encoding", "gzip");
+          headers.set("vary", "accept-encoding");
+          return new Response(Bun.gzipSync(text), { status: res.status, headers });
+        }
+        return new Response(text, { status: res.status, headers });
       } catch (err) {
         if (err instanceof BadRequest) return json({ error: err.message }, 400);
         console.error(err);
