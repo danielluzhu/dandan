@@ -203,3 +203,35 @@
   msg?.addEventListener("input", refresh);
   refresh();
 })();
+
+/* ---------- Claude: draft the invite message ---------- */
+(() => {
+  const form = document.querySelector("[data-ai-invite]");
+  const msg = document.getElementById("msg");
+  if (!form || !msg) return;
+  const status = form.querySelector(".aidraft__status");
+  const button = form.querySelector("button");
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    button.disabled = true;
+    status.textContent = "Drafting…";
+    try {
+      const res = await fetch("/admin/ai/invite", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: form.dataset.aiInvite, tone: form.elements.tone.value }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Failed (${res.status})`);
+      msg.value = data.message;
+      // The copy and text buttons read the textarea; let them pick up the new draft.
+      msg.dispatchEvent(new Event("input"));
+      status.textContent = "Drafted — edit it as you like.";
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+})();

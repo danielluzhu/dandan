@@ -3,6 +3,8 @@ import { db, allSignups, allEvents, upcomingEvents, undatedEvents, pastEvents, a
 import { fetchPartifulEvent } from "./lib/partiful.js";
 import { syncEvents, syncStatus, startAutoSync } from "./lib/sync.js";
 import { signupsCsv, writeSignupsCsv } from "./lib/csv.js";
+import { aiEnabled, aiErrorResponse } from "./lib/claude.js";
+import { draftInvite } from "./lib/ai.js";
 import { homePage, passwordPage, adminPage, listPage, invitePage, fmtLong } from "./lib/render.js";
 
 const PORT = Number(process.env.PORT || 3000);
@@ -168,6 +170,7 @@ async function handleList(req, url) {
       upcoming,
       message,
       flash: url.searchParams.get("flash"),
+      ai: aiEnabled(),
     }));
   }
 
@@ -201,6 +204,18 @@ async function handleAdmin(req, url) {
         return redirect(`/admin?flash=${encodeURIComponent(`Added "${ev.title}" under ${used}.`)}`);
       } catch (err) {
         return redirect(`/admin?error=${encodeURIComponent(err.message)}`);
+      }
+    }
+
+    // Claude, behind the same password as everything else here: these cost money per call.
+    if (pathname === "/admin/ai/invite") {
+      try {
+        const { id, tone } = await req.json().catch(() => ({}));
+        const event = db.query("SELECT * FROM events WHERE id = ?").get(String(id || ""));
+        if (!event) return Response.json({ error: "No such event" }, { status: 404 });
+        return Response.json({ message: await draftInvite(event, { tone: String(tone || "") }) });
+      } catch (err) {
+        return aiErrorResponse(err);
       }
     }
 

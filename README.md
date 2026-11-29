@@ -160,9 +160,24 @@ people who ticked that series, with the message already written: title, date, pl
 - **Text everyone** — opens Messages with the numbers of everyone still checked
 - Everyone else is listed below, unchecked, for anyone you want to add anyway
 
+**Draft with Claude** rewrites the message in your voice from the event itself — title, date, place,
+the Partiful description — with an optional line of what to mention ("beginners welcome"). The RSVP
+link is kept exactly; if a draft ever drops it, it is put back on the end. Nobody on the list is
+sent to the API. See [Claude helpers](#claude-helpers) for turning it on.
+
 It says how many of the selected people you can actually reach. A list imported from a spreadsheet
 is mostly names, and a "copy handles" button that copies an empty string is worse than one that
 says so.
+
+### Claude helpers
+
+Two admin-only helpers use Claude through the shared `lib/claude.js`. They are off — the buttons
+are not rendered and the endpoints answer 503 — until `ANTHROPIC_API_KEY` is set in
+`/workspace/.env`; the key is re-read on each request, so no restart is needed. Both live under
+`/admin/ai/*`, behind the same password as everything else, because each call costs money and this
+site is reachable from outside.
+
+- **Draft with Claude** on `/list/invite` — `POST /admin/ai/invite`
 
 `/list` and `/admin` are both behind one password, `ADMIN_PASSWORD` in `.env`. Visiting either
 unlocked shows a password prompt; unlocking one unlocks both, and **Lock** in the header clears it.

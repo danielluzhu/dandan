@@ -505,3 +505,12 @@ img { max-width: 100%; display: block; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* ---------- Claude helpers (only rendered when an API key is set) ---------- */
+.aidraft { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .5rem 0 .75rem; }
+.aidraft input {
+  flex: 1 1 18rem; min-width: 0; font: inherit; font-size: .9rem; padding: .45rem .65rem;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--ink);
+}
+.aidraft input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
+.aidraft__status { color: var(--ink-soft); font-size: .875rem; }
