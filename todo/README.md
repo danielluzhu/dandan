@@ -67,6 +67,13 @@ A to-do list app on port **1242** — tasks, projects, and labels.
   that project instead. Before adding, each previewed line has a project
   picker (✨ is the automatic pick), an urgency picker (Not urgent / ⚡ Urgent / ★ North Star —
   it starts from the words) and, when that project has subsections, a subsection picker.
+- **✨ Claude** (only once `ANTHROPIC_API_KEY` is in `/workspace/.env` — the buttons stay hidden
+  until then, and nothing is sent to Claude except when you click):
+  - **✨ Read with Claude** in Free-form notes: for notes the rules can't make sense of (run-on
+    sentences, “rent on the 1st every month”, several things in one line). Claude splits them
+    into tasks with dates, repeats, urgency and a project; they show in the usual preview, with
+    the usual pickers, and nothing is added until you click *Add*. Editing the notes goes back to
+    the rules. Undo takes the added tasks back.
 - **Day Log ⇄ To-do**: the switch at the top of the sidebar (or `D`) goes to Day Log, the diary on
   port 3030, in the same tab; Day Log has the same switch back.
 - Keys: `N` new task, `/` filter, `Esc` close the editor, `?` (or ⌨ Shortcuts in the sidebar)
@@ -95,6 +102,8 @@ sudo systemctl daemon-reload && sudo systemctl enable --now dz-todo
 | POST | `/api/todos/:id/images` | the image's bytes as the body, its type as `content-type`, `x-name` its file name |
 | GET, PATCH, DELETE | `/api/images/:id` | GET the bytes; DELETE removes it (kept a day); PATCH `{todo_id}` puts a removed one back |
 | POST | `/api/capture` | free-form `{text, notes?, project_id?, default_project_id?, default_due?, today?, choices?, dry?}` → `{items}`; one task per line, “tomorrow”/“friday” count from `today` (else `default_due`, else the server's date), `project_id` takes untagged lines, `choices[i]` (`{project_id?, section_id?, label?}`) overrides line i, `dry` only previews |
+| GET | `/api/ai` | `{enabled}`: whether the Claude helpers are on |
+| POST | `/api/ai/capture` | `{text, today?, project_id?}` → `{items}` like `/api/capture`'s dry run, read by Claude; adds nothing |
 | POST | `/api/classify` | `{text}` → `{project}`: which project some writing falls into, by keywords |
 | GET, POST | `/api/sections` | list / create `{project_id, name}` |
 | PATCH, DELETE | `/api/sections/:id` | `{name}`, `{collapsed}`, or `{move: -1 \| 1}` |

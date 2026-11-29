@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { STARTER_PROJECTS, parseText, projectFor, REPEAT_RE, nextDue } from "./capture.js";
+import { aiEnabled, ask, aiErrorResponse } from "../lib/claude.js";
 
 const PORT = Number(process.env.TODO_PORT || 1242);
 const PUBLIC_DIR = new URL("./public/", import.meta.url);
@@ -412,6 +413,82 @@ function capture(body) {
   }))();
 }
 
+/* ---------- Claude ----------
+   Only ever on a click: ✨ Read with Claude (free-form notes the rules can't make sense of).
+   It comes back for you to check before anything is
+   added; nothing here writes to the database. Hidden while there's no ANTHROPIC_API_KEY. */
+const ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
+const realISO = (s) => {
+  if (!ISO_RE.test(s || "")) return null;
+  const [y, m, d] = s.split("-").map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? s : null;
+};
+const weekdayOf = (iso) => new Date(iso + "T12:00Z").toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
+// The active projects, one per line with their path and a few keywords, for Claude to file into.
+function projectsBrief() {
+  const all = listProjects().filter((p) => !p.archived);
+  const byId = new Map(all.map((p) => [p.id, p]));
+  const path = (p) => { const out = []; for (let c = p; c && !out.includes(c.name); c = byId.get(c.parent_id)) out.unshift(c.name); return out.join(" › "); };
+  return { all, text: all.map((p) => `${p.id}: ${path(p)}` + (p.keywords.trim() ? ` (e.g. ${p.keywords.split(",").slice(0, 12).map((w) => w.trim()).filter(Boolean).join(", ")})` : "")).join("\n") };
+}
+
+const CAPTURE_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["tasks"],
+  properties: { tasks: { type: "array", items: {
+    type: "object", additionalProperties: false,
+    required: ["title", "due_date", "repeat_every", "repeat_unit", "project_id", "urgent"],
+    properties: {
+      title: { type: "string", description: "Short task title in the user's words, without the date, repeat or urgency words" },
+      due_date: { type: "string", description: "YYYY-MM-DD, or empty when no date is given or implied" },
+      repeat_every: { type: "integer", description: "0 when it doesn't repeat" },
+      repeat_unit: { type: "string", enum: ["", "day", "week", "month", "year"] },
+      project_id: { type: "integer", description: "id from the project list, or 0 when none clearly fits" },
+      urgent: { type: "boolean" },
+    } } } },
+};
+
+async function aiCapture(body) {
+  const text = String(body.text ?? "").trim().slice(0, 8000);
+  if (!text) throw new BadRequest("Write something first");
+  const today = realISO(body.today) || localToday();
+  const { all, text: list } = projectsBrief();
+  const here = body.project_id != null ? all.find((p) => p.id === Number(body.project_id)) : null;
+  const out = await ask({
+    system: "You turn someone's loosely written notes into to-do tasks for their personal to-do list. " +
+      "Make one task per distinct thing to do; skip anything that isn't something to do. Keep titles short and in their words. " +
+      "Only set a due date or a repeat when the notes say or clearly imply one; work dates out from today. " +
+      "Pick a project only when one clearly fits, else 0. Mark urgent only when they say so (urgent, asap, !).",
+    prompt: `Today is ${weekdayOf(today)}, ${today}.\n\nProjects:\n${list || "(none)"}\n` +
+      (here ? `\nThey're on the ${here.name} page, so tasks with no clearer home go there (id ${here.id}).\n` : "") +
+      `\nNotes:\n<notes>\n${text}\n</notes>`,
+    schema: CAPTURE_SCHEMA,
+  });
+  const byId = new Map(all.map((p) => [p.id, p]));
+  return (out.tasks || []).slice(0, 100).map((t) => {
+    const title = String(t.title || "").trim().slice(0, 500);
+    const repeat = t.repeat_every > 0 && t.repeat_unit ? `${Math.min(t.repeat_every, 999)} ${t.repeat_unit}` : null;
+    const p = byId.get(t.project_id) ?? here ?? null;  // like the rules: a project page takes the rest
+    return title && {
+      title, label: t.urgent ? "urgent" : null, due_date: realISO(t.due_date), repeat: repeat && REPEAT_RE.test(repeat) ? repeat : null,
+      project: null, project_id: p?.id ?? null, project_name: p?.name ?? null, new_project: false, section_id: null,
+    };
+  }).filter(Boolean);
+}
+
+async function aiApi(req, action, body) {
+  if (!action && req.method === "GET") return json({ enabled: aiEnabled() });
+  if (req.method !== "POST") return notFound();
+  if (!aiEnabled()) return json({ error: "AI is off: add ANTHROPIC_API_KEY to /workspace/.env" }, 503);
+  try {
+    if (action === "capture") return json({ items: await aiCapture(body) });
+  } catch (err) {
+    if (err instanceof BadRequest) throw err;
+    return aiErrorResponse(err);
+  }
+  return notFound();
+}
+
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -445,6 +522,8 @@ async function api(req, url) {
       return json(db.query(`SELECT ${IMAGE_COLS} FROM images WHERE id = ?`).get(id) ?? null);
     }
   }
+
+  if (resource === "ai") return aiApi(req, rawId, body ?? {});
 
   if (resource === "state" && req.method === "GET") return json({ projects: listProjects(), sections: listSections(), todos: listTodos() });
 

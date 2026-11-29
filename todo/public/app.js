@@ -27,6 +27,7 @@ const state = {
   planUndated: readCollapsed("todo.planUndated") === true,  // Plan today also goes through tasks with no date
   waitDays: Number(readCollapsed("todo.waitDays")) || 3,  // how long a task stays pending before it asks again
   planSeen: new Set(),  // tasks dealt with (or skipped) in Plan today since the page loaded
+  ai: false,            // Claude helpers are on (the server has an API key)
 };
 
 function readCollapsed(key = "todo.nsCollapsed") {
@@ -1303,6 +1304,8 @@ $("#composer").addEventListener("submit", async (e) => {
    parse, so what you see is what gets added — and each line's project and subsection
    can be changed there before adding. */
 let dumpTimer, dumpSeq = 0, dumpItems = [];
+// Claude's reading of the notes (✨ Read with Claude): added as shown, until the notes are edited.
+let dumpAI = null;
 // Per-line picks, keyed by the line's task title so they survive further typing:
 // { project: "auto" | "inbox" | id, section: id | null, label: "auto" | "urgent" | "north_star" | null }.
 const dumpChoices = new Map();
@@ -1384,7 +1387,10 @@ function dumpItemEl(it) {
 }
 
 function renderDumpPreview() {
-  $("#dump-preview").replaceChildren(...dumpItems.map(dumpItemEl));
+  $("#dump-preview").replaceChildren(
+    dumpAI && h("div", { class: "dump-ai-note" }, "✨ Read by Claude — check each line, then add. Editing the notes goes back to the usual rules."),
+    ...dumpItems.map(dumpItemEl));
+  $("#dump-ai").hidden = !state.ai || !$("#dump-text").value.trim();
   $("#dump-add").disabled = !dumpItems.length;
   $("#dump-add").textContent = !dumpItems.length ? "Add tasks" : dumpItems.length === 1 ? "Add 1 task" : `Add ${dumpItems.length} tasks`;
 }
@@ -1392,6 +1398,7 @@ function renderDumpPreview() {
 async function previewDump() {
   const text = $("#dump-text").value;
   const seq = ++dumpSeq;
+  dumpAI = null;
   if (!text.trim()) { dumpItems = []; dumpChoices.clear(); renderDumpPreview(); return; }
   try {
     const { items } = await api("POST", "capture", { text, dry: true, project_id: currentProject()?.id, default_due: todayISO() });
@@ -1401,9 +1408,56 @@ async function previewDump() {
   } catch (err) { fail(err); }
 }
 
+async function readDumpWithClaude() {
+  const text = $("#dump-text").value;
+  if (!text.trim()) return;
+  const btn = $("#dump-ai");
+  btn.disabled = true;
+  btn.textContent = "✨ Reading…";
+  const seq = ++dumpSeq;  // a rules preview still in flight mustn't replace this
+  try {
+    const { items } = await api("POST", "ai/capture", { text, today: todayISO(), project_id: currentProject()?.id });
+    if (seq !== dumpSeq) return;
+    if (!items.length) return toast("Claude didn't find any tasks in that");
+    dumpChoices.clear();
+    dumpAI = dumpItems = items;
+    renderDumpPreview();
+  } catch (err) { fail(err); }
+  finally { btn.disabled = false; btn.textContent = "✨ Read with Claude"; }
+}
+
+// Claude's tasks go in as shown in the preview (with any picks made there).
+async function submitDumpAI() {
+  const items = dumpAI;
+  const added = [];
+  try {
+    for (const it of items) {
+      const { pid, section, label } = dumpTarget(it);
+      added.push(await api("POST", "todos", { title: it.title, label, due_date: it.due_date ?? todayISO(), repeat: it.repeat,
+        project_id: pid, section_id: section }));
+    }
+  } catch (err) {
+    // Keep what didn't go in, so it can be tried again.
+    fail(err);
+    dumpAI = dumpItems = items.slice(added.length);
+    renderDumpPreview();
+    if (added.length) await load();
+    return;
+  }
+  $("#dump-text").value = "";
+  dumpChoices.clear();
+  await previewDump();
+  await load();
+  toast(`Added ${added.length} task${added.length === 1 ? "" : "s"}`, { label: "Undo", run: async () => {
+    for (const t of added) await api("DELETE", `todos/${t.id}`).catch(() => {});
+    await load();
+  } });
+}
+
 async function submitDump() {
   const text = $("#dump-text").value;
   if (!text.trim()) return;
+  if (dumpAI) return submitDumpAI();
   try {
     // Line up the picks with the lines as the server parses them right now.
     const here = currentProject()?.id;
@@ -1429,9 +1483,10 @@ async function submitDump() {
   } catch (err) { fail(err); }
 }
 
-$("#dump-text").addEventListener("input", () => { clearTimeout(dumpTimer); dumpTimer = setTimeout(previewDump, 200); });
+$("#dump-text").addEventListener("input", () => { dumpAI = null; clearTimeout(dumpTimer); dumpTimer = setTimeout(previewDump, 200); });
 $("#dump-text").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submitDump(); } });
 $("#dump-add").addEventListener("click", submitDump);
+$("#dump-ai").addEventListener("click", readDumpWithClaude);
 
 $("#show-keys").addEventListener("click", () => $("#keys-dialog").showModal());
 $("#search").addEventListener("input", (e) => { state.query = e.target.value; renderList(); });
@@ -1741,6 +1796,8 @@ if (VIEW_RE.test(initial)) state.view = initial;
 $("#new-due").value = todayISO();  // new tasks are due today unless you pick otherwise
 $("#new-repeat").replaceWith(repeatSelect(null, () => {}, { id: "new-repeat" }));
 load().catch(fail);
+// Claude helpers show only when the server has an API key (checked on each page load).
+api("GET", "ai").then((r) => { state.ai = !!r.enabled; if (state.ai) { renderDumpPreview(); renderList(); } }).catch(() => {});
 
 window.addEventListener("hashchange", () => {
   const v = location.hash.slice(1) || "all";

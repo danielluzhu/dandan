@@ -530,3 +530,8 @@ body.planning .composer, body.planning .dump, body.planning .toolbar { display: 
 .plan-when.nudge { color: #b7791f; }
 .nav-item.nudging .count { color: #b7791f; font-weight: 700; }
 .seg-label { font-size: 12.5px; color: var(--muted); align-self: center; }
+
+/* Claude helpers (shown only once an API key is set) */
+.ai-btn { color: var(--accent); }
+.ai-btn[disabled] { opacity: .6; cursor: progress; }
+.dump-ai-note { font-size: 12.5px; color: var(--muted); padding: 2px 8px; }
