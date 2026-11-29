@@ -522,7 +522,11 @@ async function api(req, url) {
           // The page sends its own `today`: the server's clock is UTC, not yours.
           return repeatOnDone(existing, row, /^\d{4}-\d{2}-\d{2}$/.test(body.today || "") ? body.today : localToday());
         })();
-        return json(withImages(updated));
+        // A repeat copy just made comes back with it, so the page needn't reload everything.
+        const out = withImages(updated);
+        if (updated.repeat_next_id != null && updated.repeat_next_id !== existing.repeat_next_id)
+          out.repeat_next = withImages(db.query("SELECT * FROM todos WHERE id = ?").get(updated.repeat_next_id));
+        return json(out);
       }
       if (req.method === "DELETE") {
         const r = db.transaction(() => {

@@ -1177,12 +1177,19 @@ async function refreshProjects() {
 
 async function patchTodo(id, fields) {
   try {
+    const prev = todoById(id);
     // Completing a repeating task makes the next one; the server dates it from your today.
-    replaceTodo(await api("PATCH", `todos/${id}`, "done" in fields ? { ...fields, today: todayISO() } : fields));
-    if ("project_id" in fields || "done" in fields || "parent_id" in fields) {
+    const { repeat_next, ...row } = await api("PATCH", `todos/${id}`, "done" in fields ? { ...fields, today: todayISO() } : fields);
+    replaceTodo(row);
+    if ("project_id" in fields || "parent_id" in fields) {
       // Children may have moved with their North Star; take the server's word for everything.
       const data = await api("GET", "state");
       Object.assign(state, { projects: data.projects, sections: data.sections, todos: data.todos });
+    } else if ("done" in fields) {
+      // The repeat copy it made comes back with it; un-completing takes that copy away (if still open).
+      if (repeat_next && !todoById(repeat_next.id)) state.todos.unshift(repeat_next);
+      if (prev?.repeat_next_id != null && row.repeat_next_id == null)
+        state.todos = state.todos.filter((t) => t.id !== prev.repeat_next_id || t.done);
     }
     render();
   } catch (err) {
