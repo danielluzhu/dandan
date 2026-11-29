@@ -13,6 +13,9 @@ Need to clean the toilet tomorrow, but not tonight.   → “clean the toilet”
 Remember to / have to / gotta / don't forget to …
 ```
 
+- Two to-dos in one sentence become two: “I need to call mom and I have to email Bob” makes
+  *call mom* and *email Bob* (“buy salt and pepper” stays one). Numbered checkboxes
+  (`1. [ ] book dentist`) count like `- [ ]` ones.
 - A to-do is made once its line is finished (Enter, leaving the box, or leaving the day), so a
   half-typed line never reaches the list.
 - Each day remembers which to-do each line made: saving again never duplicates, editing the

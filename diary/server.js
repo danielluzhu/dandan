@@ -147,7 +147,11 @@ function journalId(v) {
      "…long day. Need to clean the toilet tomorrow."  → clean the toilet tomorrow
    Ticked boxes (- [x] …) are to-dos already done. Free prose is left alone. */
 // (Phones type a curly ’ for the apostrophe, so "don’t" counts too.)
-const SENTENCE_RE = /\b(?:i\s+)?(?:really\s+)?(?:need to|have to|gotta|got to|remember to|don['’]?t forget to|should really|todo:?|to-do:?)\s+([^.;\n]+)/gi;
+const TRIGGER = String.raw`(?:need to|have to|gotta|got to|remember to|don['’]?t forget to|should really|todo:?|to-do:?)`;
+// A to-do runs until the end of the sentence, or until the next to-do starts in the same
+// sentence ("I need to call mom and I have to email Bob" is two).
+const SENTENCE_RE = new RegExp(String.raw`\b(?:i\s+)?(?:really\s+)?${TRIGGER}\s+([^.;\n]+?)` +
+  String.raw`(?=\s*,?\s*(?:\b(?:and|but|also|plus|then)\s+)?(?:\bi\s+)?(?:\balso\s+)?(?:\breally\s+)?\b${TRIGGER}\s|[.;\n]|$)`, "gi");
 const NEGATED_RE = /(?:\b(?:not|never|no|dont|didnt|doesnt|wont|cant|shouldnt)|n['’]t)\s+$/i;
 
 export function findTodos(text) {
@@ -155,7 +159,7 @@ export function findTodos(text) {
   for (const raw of String(text ?? "").split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
-    const box = line.match(/^(?:[-*•+]\s*)?\[( |x|X)?\]\s*(.+)$/);
+    const box = line.match(/^(?:(?:[-*•+]|\d{1,3}[.)])\s*)?\[( |x|X)?\]\s*(.+)$/);
     if (box) { out.push({ text: box[2].trim(), done: !!box[1]?.trim() }); continue; }
     const tagged = line.match(/^(?:[-*•+]\s*)?(?:todo|to-do|to do)\s*[:\-]\s*(.+)$/i);
     if (tagged) { out.push({ text: tagged[1].trim(), done: false }); continue; }
