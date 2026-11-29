@@ -180,6 +180,7 @@ export function findTodos(text) {
 const keyOf = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 async function todoApi(method, path, body) {
+  if (method !== "GET") stateCache = null;  // a change on the list: the next read is fresh
   const res = await fetch(`${TODO_API}/${path}`, {
     method,
     headers: body ? { "content-type": "application/json" } : {},
@@ -189,6 +190,17 @@ async function todoApi(method, path, body) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || `To-do list said ${res.status}`), { status: res.status });
   return data;
+}
+
+// The three side panels each read the to-do list's state, and refresh together; one fetch
+// answers all three when they land within a second of each other.
+let stateCache = null;
+function todoState() {
+  if (stateCache && Date.now() - stateCache.at < 1000) return stateCache.p;
+  const p = todoApi("GET", "state");
+  stateCache = { at: Date.now(), p };
+  p.catch(() => { if (stateCache?.p === p) stateCache = null; });
+  return p;
 }
 
 const prettyDate = (d) =>
@@ -247,7 +259,7 @@ async function linkedTodos(date) {
   const keys = new Set(findTodos(dayText(date)).map((f) => f.key));
   const links = db.query("SELECT * FROM links WHERE date = ? ORDER BY id").all(date).filter((l) => keys.has(l.key));
   if (!links.length) return { todos: [], projects: [] };
-  const state = await todoApi("GET", "state");
+  const state = await todoState();
   const byId = new Map(state.todos.map((t) => [t.id, t]));
   const todos = links.map((l) => byId.get(l.todo_id)).filter(Boolean);
   const pids = new Set(todos.map((t) => t.project_id));
@@ -482,7 +494,7 @@ async function api(req, url) {
     const today = url.searchParams.get("today");
     if (!DATE_RE.test(today || "")) throw new BadRequest("Pass ?today=YYYY-MM-DD");
     try {
-      const state = await todoApi("GET", "state");
+      const state = await todoState();
       const archived = new Set(state.projects.filter((p) => p.archived).map((p) => p.id));
       // Pending tasks stay out until their check-in day, then show up asking if they're still pending.
       const when = (t) => t.waiting_since ? (!t.remind_on || t.remind_on <= today ? t.remind_on || today : null) : t.due_date && t.due_date <= today ? t.due_date : null;
@@ -500,7 +512,7 @@ async function api(req, url) {
     try { new Intl.DateTimeFormat("en-CA", { timeZone: tz }); } catch { tz = undefined; }
     const dayOf = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
     try {
-      const state = await todoApi("GET", "state");
+      const state = await todoState();
       const todos = state.todos
         .filter((t) => t.done && t.completed_at && dayOf.format(new Date(t.completed_at)) === date)
         .sort((a, b) => a.completed_at.localeCompare(b.completed_at));

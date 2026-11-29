@@ -21,7 +21,8 @@ Remember to / have to / gotta / don't forget to …
 - The side panel shows the day's to-dos (tick them off there too), everything due today or
   overdue on the to-do list, and **Done this day**: every to-do completed that day, wherever it
   was ticked off (Day Log, the to-do list, Plan today), by your time zone. ☑ *To-do list* in
-  the sidebar opens it.
+  the sidebar opens it. The panels keep in step with the to-do list: they refresh when you
+  come back to the tab and every 30 seconds while it's open.
 - **Long notes fold**: a note over 10 lines shows its first 5 — *Show more ▾* (or clicking into
   it) opens it, *Show less ▴* folds it again. Notes you open stay open as you move around.
 - **Version history** (🕘 History, Alt+H, or *History* on a note), like a Google Doc's: every

@@ -789,6 +789,13 @@ function loadTodoPanels() {
   loadDone();
 }
 
+/* Stay in step with the to-do list: changes made there (ticked, renamed, deleted, re-dated)
+   show here when you come back to the tab, and every 30 seconds while it's open. The to-do
+   list answers an unchanged list with a tiny "not modified", so this is cheap. */
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadTodoPanels(); });
+window.addEventListener("focus", loadTodoPanels);
+setInterval(() => { if (!document.hidden) loadTodoPanels(); }, 30_000);
+
 /* ---------- AI (Claude) ----------
    Shown only once the server has an API key. Nothing is sent to Claude unless you click, and
    a draft is only ever a suggestion: it goes in the summary when you choose “Use”. */
