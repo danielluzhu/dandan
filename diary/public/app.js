@@ -808,6 +808,60 @@ $("#ai-use").addEventListener("click", () => {
   el.focus();
 });
 
+/* A reflection on a stretch of days, from the sidebar's ✨ Reflect. */
+let reflection = null;  // { text, to } once Claude has answered
+function openReflect() {
+  const t = todayISO(), month = t.slice(0, 8) + "01";
+  const lastMonthEnd = shift(month, -1);
+  const presets = [["Past 7 days", shift(t, -6), t], ["Past 30 days", shift(t, -29), t],
+    ["This month", month, t], ["Last month", lastMonthEnd.slice(0, 8) + "01", lastMonthEnd]];
+  const pick = (from, to) => { $("#rf-from").value = from; $("#rf-to").value = to; paint(); };
+  const paint = () => $("#rf-presets").replaceChildren(...presets.map(([label, from, to]) => h("button", {
+    type: "button", class: "chip-btn" + ($("#rf-from").value === from && $("#rf-to").value === to ? " on" : ""), onclick: () => pick(from, to) }, label)));
+  $("#rf-from").onchange = $("#rf-to").onchange = paint;
+  if (!$("#rf-from").value) pick(presets[0][1], presets[0][2]); else paint();
+  const jv = $("#rf-journal").value;
+  $("#rf-journal").replaceChildren(h("option", { value: "" }, "Every journal"), h("option", { value: "daily" }, "📖 Daily journal"),
+    ...state.journals.map((j) => h("option", { value: j.id }, "📓 " + j.name)));
+  $("#rf-journal").value = [...$("#rf-journal").options].some((o) => o.value === jv) ? jv : "";
+  $("#reflect-dialog").showModal();
+}
+async function runReflect() {
+  const from = $("#rf-from").value, to = $("#rf-to").value;
+  if (!DATE_RE.test(from) || !DATE_RE.test(to)) return toast("Pick a start and an end date");
+  const out = $("#rf-out"), go = $("#rf-go");
+  go.disabled = true;
+  reflection = null;
+  $("#rf-copy").hidden = $("#rf-save").hidden = true;
+  out.hidden = false; out.classList.add("busy"); out.textContent = "Reading your diary…";
+  try {
+    await saveAll();
+    const r = await api("POST", "ai/reflect", { from, to, journal: $("#rf-journal").value || null, tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    reflection = { text: r.reflection, from, to };
+    out.textContent = r.reflection;
+    $("#rf-copy").hidden = $("#rf-save").hidden = false;
+  } catch (err) { out.textContent = err.message; }
+  finally { out.classList.remove("busy"); go.disabled = false; }
+}
+$("#open-reflect").addEventListener("click", openReflect);
+$("#rf-go").addEventListener("click", runReflect);
+$("#rf-copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(reflection.text); toast("Copied"); } catch { toast("Couldn't copy — select the text instead"); }
+});
+// Kept only on this click: a new note today in the Daily journal (no to-dos pulled from it).
+$("#rf-save").addEventListener("click", async () => {
+  if (!reflection) return;
+  const label = (d) => parse(d).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const body = `✨ Reflection on ${label(reflection.from)} – ${label(reflection.to)}\n\n${reflection.text}`;
+  try {
+    await api("POST", `entries/${todayISO()}/notes`, { body });
+    $("#rf-save").hidden = true;
+    toast("Added to today");
+    loadEntries();
+    if (state.mode === "day" && state.date === todayISO()) { await saveAll(); state.date = null; openDay(todayISO()); }
+  } catch (err) { toast(err.message); }
+});
+
 /* ---------- navigation ---------- */
 $("#new-journal").addEventListener("click", () => journalDialog());
 $("#prev").addEventListener("click", () => openDay(shift(state.date, -1)));

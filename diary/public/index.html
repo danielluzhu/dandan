@@ -20,6 +20,7 @@
       </nav>
       <button class="nav-item today-btn" id="go-today">✎ Today</button>
       <button class="nav-item" id="show-keys">⌨ Shortcuts <span class="ext">Alt /</span></button>
+      <button class="nav-item ai-only" id="open-reflect" title="Claude reads a stretch of your diary and reflects on it">✨ Reflect</button>
       <div class="side-head side-head-row">Journals <button class="side-add" id="new-journal" title="New journal" aria-label="New journal">+</button></div>
       <nav class="journals-nav" id="journals-nav"></nav>
       <div class="side-head">Entries</div>
@@ -137,6 +138,26 @@
       <div class="keys-actions">
         <button class="btn" value="cancel" formnovalidate>Cancel</button>
         <button class="btn primary" value="ok" id="jd-save">Create</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="reflect-dialog" class="keys reflect">
+    <form method="dialog">
+      <h2>✨ Reflect</h2>
+      <p class="keys-note">Claude reads what you wrote over these days and reflects on it. Only sent when you click Reflect; nothing is saved unless you add it.</p>
+      <div class="chips" id="rf-presets"></div>
+      <div class="rf-range">
+        <label class="jd-field">From <input type="date" id="rf-from"></label>
+        <label class="jd-field">To <input type="date" id="rf-to"></label>
+        <label class="jd-field">Journal <select id="rf-journal"></select></label>
+      </div>
+      <div class="rf-out" id="rf-out" hidden></div>
+      <div class="keys-actions">
+        <button class="btn" type="button" id="rf-save" hidden title="Add the reflection to today as a note">Add to today as a note</button>
+        <button class="btn" type="button" id="rf-copy" hidden>Copy</button>
+        <button class="btn" value="close">Close</button>
+        <button class="btn primary" type="button" id="rf-go">Reflect</button>
       </div>
     </form>
   </dialog>

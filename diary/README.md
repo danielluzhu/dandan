@@ -48,6 +48,11 @@ Remember to / have to / gotta / don't forget to …
   drafts its summary — a sentence or two in your voice. The draft shows under the summary for
   you to edit; *Use as the summary* puts it in (the old summary stays in History), *Try again*
   or *Discard* otherwise. Nothing is saved, or sent to Claude, without a click.
+- **✨ Reflect** (sidebar, once AI is on): pick a stretch — past 7 or 30 days, this or last
+  month, or any dates — and optionally one journal; Claude reads those days' notes and summaries
+  and writes a short reflection back to you: what the stretch was about, what stood out, how
+  you seemed, and threads worth coming back to. *Copy* it, or *Add to today as a note*. Very long
+  stretches are trimmed to fit (~150k characters; the longest notes keep their start).
 - Alt+← / Alt+→ move between days, Alt+T goes to today. ⌨ Shortcuts in the sidebar (or
   Alt+/, or `?` outside a note) lists every shortcut.
 
@@ -86,3 +91,4 @@ sudo systemctl daemon-reload && sudo systemctl enable --now dz-diary
 | GET | `/api/due?today=YYYY-MM-DD` | open to-dos due today or earlier |
 | GET | `/api/ai` | `{enabled}`: whether Claude is set up |
 | POST | `/api/entries/:date/ai-summary` | `{tz?}` → `{draft}`: a summary drafted from the day's notes (not saved) |
+| POST | `/api/ai/reflect` | `{from, to, journal?, tz?}` → `{reflection, days, notes}` (`journal`: "daily" or an id; none = all) |
