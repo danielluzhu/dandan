@@ -38,6 +38,14 @@ the `<figure>` list in `public/index.html`. The gallery
 is a 4×2 grid — one tall image spanning two rows plus six singles tiles exactly, so keep
 that ratio when changing things.
 
+**Alt text (AI, admin-only).** `bun run alt` sends each feed photo to Claude and prints the
+current alt text next to a drafted one; `bun run alt dock pool` limits it to those photos and
+`--write` puts the drafts into `public/index.html` for you to review with `git diff` before
+committing. It only names people or places the existing alt text already names. There is
+deliberately no public AI endpoint on this page — it's open to the internet, and nothing
+here should speak for Dan or run up a bill. Needs `ANTHROPIC_API_KEY` in `/workspace/.env`;
+without it the script just says AI is off.
+
 **Hosting numbers and recent events** are read live from the events site's database
 (`../data/events.db`, opened read-only) and served from `GET /api/hosting`. Host a new
 event on the 3000 site and it shows up here on the next load. If that database is
