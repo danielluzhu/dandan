@@ -14,6 +14,10 @@ Where I was on any given day, on port **4040** — built from my Flighty flights
   left from.
 - **Today** card: where you are, since when, and your next flight.
 - **Where was I on …**: pick any date. Clicking a square in the year calendar picks it too.
+- **Ask** (with Claude): “how many days was I in Europe in 2025?”, “when was I last in Tokyo?”.
+  Claude gets a compact summary — each stretch in one place, days per country and city per year,
+  and your flights — not the raw day rows, and answers in a sentence or two. Only shows once
+  `ANTHROPIC_API_KEY` is in `/workspace/.env`; nothing is sent until you click **Ask Claude**.
 - **Year**: a square per day, colored by city (outlined on days you flew), with days per country
   and per city — e.g. for counting days abroad.
 - **Timeline**: every stretch in one place, newest first, with the flights between them.
@@ -47,6 +51,8 @@ sudo systemctl daemon-reload && sudo systemctl enable --now dz-danabouts
 |---|---|---|
 | GET | `/api/state?today=` | `{flights, stays, days}` |
 | GET | `/api/where?date=` | that day: `{date, city, country, code, kind, flights}` (`city: null` if no record) |
+| GET | `/api/ai` | `{enabled}` — whether the Claude features show |
+| POST | `/api/ask?today=` | `{question}` → `{answer}` (503 while there's no API key) |
 | POST | `/api/import` | the Flighty CSV as the body → `{added, updated, skipped}` |
 | POST | `/api/flights` | `{date, from, to, flight?, arr_date?}` (IATA codes) |
 | DELETE | `/api/flights/:id` | |

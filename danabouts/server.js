@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import AIRPORTS from "./airports.json";
+import { aiEnabled, ask, aiErrorResponse } from "../lib/claude.js";
 
 const PORT = Number(process.env.DANABOUTS_PORT || 4040);
 const PUBLIC_DIR = new URL("./public/", import.meta.url);
@@ -287,6 +288,63 @@ function addFlight(b) {
 
 /* ---------- HTTP ---------- */
 
+/* ---------- AI: ask about your travels ---------- */
+
+// The record in a few thousand tokens: each stretch in one place, days per country and city per
+// year, and the flights — not the ~1,400 day rows.
+function travelSummary(today) {
+  ensureDays(today);
+  const days = db.query("SELECT date, city, country, kind FROM days ORDER BY date").all();
+  if (!days.length) return null;
+  const stretches = [];
+  for (const d of days) {
+    const s = stretches[stretches.length - 1];
+    if (s && s.city === d.city && s.country === d.country && addDays(s.end, 1) === d.date) { s.end = d.date; s.n++; s.added ||= d.kind === "stay"; }
+    else stretches.push({ start: d.date, end: d.date, n: 1, city: d.city, country: d.country, added: d.kind === "stay" });
+  }
+  const years = new Map();
+  for (const d of days) {
+    if (d.date > today) break;
+    const y = d.date.slice(0, 4);
+    if (!years.has(y)) years.set(y, { countries: new Map(), cities: new Map() });
+    const t = years.get(y), place = `${d.city}, ${d.country || "?"}`;
+    t.countries.set(d.country || "Unknown", (t.countries.get(d.country || "Unknown") || 0) + 1);
+    t.cities.set(place, (t.cities.get(place) || 0) + 1);
+  }
+  const list = (m) => [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("; ");
+  const flights = db.query("SELECT date, origin, dest, airline, flight, canceled FROM flights ORDER BY date, COALESCE(dep_at, ''), id").all();
+  return [
+    `Today is ${today}. The record runs ${days[0].date} to ${days[days.length - 1].date}; days after today are planned from booked flights.`,
+    `Each day counts where the user went to sleep (on the day of an overnight flight, where it left from).`,
+    ``,
+    `STRETCHES (first..last day, number of days, place; "added" = entered by hand, "planned" = after today):`,
+    ...stretches.map((s) => `${s.start}..${s.end} ${s.n}d ${s.city}, ${s.country || "?"}${s.added ? " (added)" : ""}${s.start > today ? " (planned)" : ""}`),
+    ``,
+    `DAYS PER YEAR, up to today — by country:`,
+    ...[...years].map(([y, t]) => `${y}: ${list(t.countries)}`),
+    ``,
+    `DAYS PER YEAR, up to today — by city:`,
+    ...[...years].map(([y, t]) => `${y}: ${list(t.cities)}`),
+    ``,
+    `FLIGHTS (departure date, route, flight):`,
+    ...flights.map((f) => `${f.date} ${f.origin}-${f.dest} (${airport(f.origin).city} to ${airport(f.dest).city})${f.airline || f.flight ? " " + [f.airline, f.flight].filter(Boolean).join(" ") : ""}${f.canceled ? " CANCELED" : ""}`),
+  ].join("\n");
+}
+
+const ASK_SYSTEM = `You answer questions about one person's travel history — where they were each day — from the record they keep in their own app, given below. Answer in one to three short sentences, leading with the number or date asked for; add a brief breakdown only when it helps (e.g. per country). Use the per-year totals for day counts and add them up carefully; for ranges that don't match a whole year, count from the stretches (both first and last day are included). Use ordinary geography for regions like "Europe" or "Asia", and say which countries you counted. If the record can't answer the question, say what's missing. Speak to the user as "you". Plain text, no markdown headings.`;
+
+async function askTravel(question, today) {
+  const summary = travelSummary(today);
+  if (!summary) throw new BadRequest("Upload your flights first.");
+  return ask({
+    // The record is the same for every question until it changes, so it's cached.
+    system: [{ type: "text", text: ASK_SYSTEM }, { type: "text", text: summary, cache_control: { type: "ephemeral" } }],
+    prompt: question,
+    effort: "medium",
+    maxTokens: 4000,
+  });
+}
+
 async function api(req, url) {
   const m = req.method, p = url.pathname.slice(5);
   const today = DATE_RE.test(url.searchParams.get("today") || "") ? url.searchParams.get("today") : localToday();
@@ -294,6 +352,18 @@ async function api(req, url) {
   let mm;
 
   if (p === "state" && m === "GET") return send(req, stateBody(today), "application/json");
+  // Whether the AI parts of the page show — they appear once ANTHROPIC_API_KEY is in /workspace/.env.
+  if (p === "ai" && m === "GET") return json({ enabled: aiEnabled() });
+  if (p === "ask" && m === "POST") {
+    const question = String((await body()).question || "").trim().slice(0, 500);
+    if (!question) throw new BadRequest("Ask a question.");
+    try {
+      return json({ answer: await askTravel(question, today) });
+    } catch (err) {
+      if (err instanceof BadRequest) throw err;
+      return aiErrorResponse(err);
+    }
+  }
   if (p === "where" && m === "GET") {
     const date = url.searchParams.get("date") || today;
     ensureDays(today);

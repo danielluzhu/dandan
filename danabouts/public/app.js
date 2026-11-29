@@ -258,6 +258,33 @@ async function removeStay(st) {
   await load();
 }
 
+/* ---------- ask Claude (only when the server has an API key) ---------- */
+async function setupAI() {
+  const { enabled } = await api("GET", "ai").catch(() => ({}));
+  state.ai = Boolean(enabled);
+  $("#ask").hidden = !state.ai;
+}
+
+$("#ask").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("#question").value.trim();
+  const out = $("#ask-answer"), btn = e.target.querySelector("button");
+  if (!q) return;
+  out.hidden = false;
+  out.className = "ask-answer muted";
+  out.textContent = "Thinking…";
+  btn.disabled = true;
+  try {
+    const r = await api("POST", `ask?today=${todayISO()}`, { question: q });
+    out.className = "ask-answer";
+    out.textContent = r.answer;
+  } catch (err) {
+    out.textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 /* ---------- wiring ---------- */
 $("#file").addEventListener("change", (e) => { upload(e.target.files[0]); e.target.value = ""; });
 $("#when").addEventListener("change", renderLookup);
@@ -303,3 +330,4 @@ addEventListener("drop", (e) => {
 });
 
 load().catch((err) => toast(err.message));
+setupAI();

@@ -74,6 +74,13 @@ input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent)
 .answer { font-weight: 600; }
 .answer .muted { color: var(--muted); font-weight: 400; }
 
+/* ask Claude */
+.ask { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.ask label { font-weight: 600; }
+.ask input { flex: 1; min-width: 200px; }
+.ask-answer { width: 100%; margin: 0; white-space: pre-wrap; }
+.ask-answer.muted { color: var(--muted); }
+
 /* year calendar: a row per month, a square per day */
 .year-nav { display: flex; align-items: center; gap: 2px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .calendar { display: grid; grid-template-columns: 34px repeat(31, 1fr); gap: 3px; font-size: 11px; color: var(--muted); }

@@ -24,6 +24,13 @@
       <span id="answer" class="answer"></span>
     </section>
 
+    <form id="ask" class="card ask" hidden>
+      <label for="question">Ask</label>
+      <input id="question" name="question" maxlength="500" autocomplete="off" placeholder="How many days was I in Europe this year? When was I last in Tokyo?">
+      <button class="btn">Ask Claude</button>
+      <p id="ask-answer" class="ask-answer" hidden></p>
+    </form>
+
     <section class="card">
       <div class="card-head">
         <h2>Year</h2>
