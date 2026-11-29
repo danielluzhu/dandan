@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { STARTER_PROJECTS, parseText, projectFor, REPEAT_RE, nextDue } from "./capture.js";
+import { STARTER_PROJECTS, parseLine, projectFor, REPEAT_RE, nextDue } from "./capture.js";
 import { aiEnabled, ask, aiErrorResponse } from "../lib/claude.js";
 
 const PORT = Number(process.env.TODO_PORT || 1242);
@@ -70,6 +70,10 @@ if (!db.query("SELECT 1 FROM pragma_table_info('todos') WHERE name = 'repeat_day
 for (const col of ["waiting_since", "remind_on"])
   if (!db.query("SELECT 1 FROM pragma_table_info('todos') WHERE name = ?").get(col))
     db.exec(`ALTER TABLE todos ADD COLUMN ${col} TEXT`);
+// Do after: a task that waits for another (`after_id`) stays out of your lists until that one
+// is done. Deleting the first task frees the one waiting on it.
+if (!db.query("SELECT 1 FROM pragma_table_info('todos') WHERE name = 'after_id'").get())
+  db.exec("ALTER TABLE todos ADD COLUMN after_id INTEGER REFERENCES todos(id) ON DELETE SET NULL");
 db.exec("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)");
 /* Images attached to tasks, kept in the database with everything else. A deleted task's
    images are let go (todo_id NULL, orphaned_at set) rather than dropped, so Undo can take
@@ -150,6 +154,8 @@ function cleanTodo(body, partial) {
     if (r && !REPEAT_RE.test(r)) throw new BadRequest('Repeat must look like "1 week" or "3 month"');
     out.repeat = r;
   }
+  if ("after_id" in body)
+    out.after_id = body.after_id == null || body.after_id === "" ? null : Number(body.after_id);
   if ("parent_id" in body)
     out.parent_id = body.parent_id == null || body.parent_id === "" ? null : Number(body.parent_id);
   if ("section_id" in body)
@@ -159,6 +165,20 @@ function cleanTodo(body, partial) {
     out.completed_at = body.done ? new Date().toISOString() : null;
   }
   return out;
+}
+
+/* A task can wait for one other task, as long as that task exists and the chain never comes
+   back round to it ("A after B after A" would hide both for good). */
+function fitAfter(fields, id) {
+  if (fields.after_id == null) return fields;
+  if (!Number.isInteger(fields.after_id) || fields.after_id === id || !db.query("SELECT 1 FROM todos WHERE id = ?").get(fields.after_id))
+    throw new BadRequest(fields.after_id === id ? "A task can't wait for itself" : "A task can only wait for another task that exists");
+  if (id != null)
+    for (let cur = fields.after_id, n = 0; cur != null && n < 1000; n++) {
+      if (cur === id) throw new BadRequest("That would make the two tasks wait for each other");
+      cur = db.query("SELECT after_id FROM todos WHERE id = ?").get(cur)?.after_id ?? null;
+    }
+  return fields;
 }
 
 /* A project's ancestors, nearest first. */
@@ -358,12 +378,19 @@ const listKeyworded = () => listProjects().filter((p) => !p.archived && p.keywor
    `{section_id}` and/or `{label}` ("urgent", "north_star" or null). A line with no due date of its own gets `default_due` (the page's today).
    With `dry`, nothing is written — the parse comes back so the page can
    preview it. */
+const THEN_RE = /^\s*(?:[-*•]\s*)?(?:(?:and\s+)?then|after that|afterwards|→|->)[\s,:]+/i;
 function capture(body) {
   // Relative dates ("tomorrow", "friday") count from the page's today, not the server's UTC
   // clock: `today` if given, else `default_due` (the page and Day Log pass their today there).
   const anchor = [body.today, body.default_due].find((d) => /^\d{4}-\d{2}-\d{2}$/.test(d || ""));
   const [y, m, d] = (anchor || localToday()).split("-").map(Number);
-  const items = parseText(body.text, new Date(y, m - 1, d));
+  // A line starting "then …" (or "after that", "→") waits for the task on the line before it.
+  const items = [];
+  for (const line of String(body.text ?? "").split(/\r?\n/)) {
+    const after = THEN_RE.test(line);
+    const it = parseLine(after ? line.replace(THEN_RE, "") : line, new Date(y, m - 1, d));
+    if (it) items.push({ ...it, after_prev: after && items.length > 0 });
+  }
   if (items.length > 100) throw new BadRequest("That's more than 100 lines — split it up");
   const notes = String(body.notes ?? "").slice(0, 10000);
   // Never file into an archived project; an active one of the same name (or a new one) instead.
@@ -391,6 +418,7 @@ function capture(body) {
     if (!sec || sec.project_id !== pid) throw new BadRequest("That subsection isn't in the chosen project");
     return sec.id;
   };
+  let prevId = null;
   return db.transaction(() => items.map((it0, i) => {
     const choice = choices[i] && typeof choices[i] === "object" ? choices[i] : {};
     if ("label" in choice && !LABELS.has(choice.label ?? null)) throw new BadRequest("Label must be urgent, north_star or empty");
@@ -407,8 +435,10 @@ function capture(body) {
       p = insert("projects", { name: p.name });
       projects.push(p);
     }
-    out.todo = insert("todos", { title: it.title, label: it.label, due_date: it.due_date, repeat: it.repeat, project_id: p?.id ?? null, section_id, notes });
+    out.todo = insert("todos", { title: it.title, label: it.label, due_date: it.due_date, repeat: it.repeat, project_id: p?.id ?? null, section_id, notes,
+      after_id: it.after_prev ? prevId : null });
     out.project_id = p?.id ?? null;
+    prevId = out.todo.id;
     return out;
   }))();
 }
@@ -598,7 +628,7 @@ async function api(req, url) {
     if (id === null) {
       if (req.method === "GET") return json(listTodos());
       if (req.method === "POST") {
-        const fields = fitSection(fitParent(cleanTodo(body, false), null), null);
+        const fields = fitAfter(fitSection(fitParent(cleanTodo(body, false), null), null), null);
         // Undo of a delete brings a finished task back as it was: when it was completed, and
         // the repeat copy it already made (so it isn't made twice).
         if (fields.done) {
@@ -615,7 +645,7 @@ async function api(req, url) {
       if (req.method === "PATCH") {
         const existing = db.query("SELECT * FROM todos WHERE id = ?").get(id);
         if (!existing) return notFound();
-        const fields = fitSection(fitParent(cleanTodo(body, true), existing), existing);
+        const fields = fitAfter(fitSection(fitParent(cleanTodo(body, true), existing), existing), id);
         // A new due date or rule starts the series over from that date's own day.
         if (("due_date" in fields && fields.due_date !== existing.due_date) || ("repeat" in fields && fields.repeat !== existing.repeat))
           fields.repeat_day = null;

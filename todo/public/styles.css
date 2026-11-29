@@ -520,6 +520,9 @@ body.planning .composer, body.planning .dump, body.planning .toolbar { display: 
 
 /* pending: waiting on a delivery or a reply */
 .wait-chip { color: var(--muted); white-space: nowrap; }
+.after-chip { color: var(--muted); white-space: nowrap; }
+.after-chip.next { color: var(--faint); }
+.meta-btn.after-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .wait-chip.nudge { color: #b7791f; font-weight: 600; white-space: normal; }
 .wait-acts { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .wait-btn { margin: 0; padding: 1px 8px; font-size: 12px; font-weight: 600; border: 1px solid var(--line); border-radius: 99px; }

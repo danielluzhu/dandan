@@ -113,8 +113,9 @@ const isLive = (t) => t.project_id == null || !projectById(t.project_id)?.archiv
 // The archived projects to list in the sidebar: each one not already inside another archived one.
 const archivedRoots = () => state.projects.filter((p) => p.archived_at && !projectById(p.parent_id)?.archived);
 const todoById = (id) => state.todos.find((t) => t.id === id);
-// A project's open tasks, as its page shows them: pending ones out until their check-in day.
-const openCount = (pid) => state.todos.filter((t) => t.project_id === pid && !t.done && !isSnoozed(t)).length;
+// A project's open tasks, as its page shows them: pending ones out until their check-in day,
+// and ones waiting for another task out until that's done.
+const openCount = (pid) => state.todos.filter((t) => t.project_id === pid && !t.done && !isAway(t)).length;
 const childrenOf = (id) => state.todos.filter((t) => t.parent_id === id);
 const isStar = (t) => t && t.label === "north_star" && t.parent_id == null;
 // The North Star whose own page is showing (view "n<id>").
@@ -175,6 +176,13 @@ const WAITS = [[1, "1 day"], [3, "3 days"], [7, "1 week"], [14, "2 weeks"]];
 const isWaiting = (t) => !!t && !t.done && !!t.waiting_since;
 const isSnoozed = (t) => isWaiting(t) && !!t.remind_on && t.remind_on > todayISO();  // pending, not back yet
 const isNudge = (t) => isWaiting(t) && !isSnoozed(t);                                 // pending, and back to ask
+/* Do after: a task waiting for another one (`after_id`) is out of your lists until that one is
+   done, then comes back on its own. */
+const blockerOf = (t) => (t && !t.done && t.after_id != null ? todoById(t.after_id) : null);
+const isBlocked = (t) => !!blockerOf(t) && !blockerOf(t).done;
+const isAway = (t) => isSnoozed(t) || isBlocked(t);
+const waitersOf = (t) => state.todos.filter((x) => x.after_id === t.id && !x.done);
+const shortTitle = (t) => (t.title.length > 40 ? t.title.slice(0, 40) + "…" : t.title);
 const sinceText = (iso) => iso === todayISO() ? "today" : iso === addDays(todayISO(), -1) ? "yesterday" : new Date(iso + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
 function startWaiting(t, days = state.waitDays) {
   const back = addDays(todayISO(), days);
@@ -240,7 +248,8 @@ function viewTodos() {
   // North Star's own page, and while filtering.
   // Pending tasks are out of the way until they're back to ask; the Pending page has them all.
   if (v === "waiting") return list.filter(isWaiting).filter((t) => !q || (t.title + " " + t.notes).toLowerCase().includes(q));
-  list = list.filter((t) => !isSnoozed(t));
+  // Waiting for another task: out until it's done (a search still finds them).
+  list = list.filter((t) => !isSnoozed(t) && (!isBlocked(t) || (q && !/^p\d/.test(v))));
   if (star) list = list.filter((t) => t.parent_id === star.id);
   else if (v !== "urgent" && !q) list = list.filter((t) => t.parent_id == null);
   if (star) {}
@@ -282,7 +291,7 @@ function starNavs(projectId) {
 }
 
 function renderSidebar() {
-  const open = state.todos.filter((t) => !t.done && isLive(t) && !isSnoozed(t));
+  const open = state.todos.filter((t) => !t.done && isLive(t) && !isAway(t));
   const pending = state.todos.filter((t) => isWaiting(t) && isLive(t));
   const nudges = pending.filter(isNudge).length;
   const waitNav = navItem("waiting", h("span", { class: "nav-icon" }, "⏳"), "Pending", nudges ? `${nudges} to check` : pending.length);
@@ -517,6 +526,8 @@ function renderList() {
   if (p) parts.push(addSectionEl());
   const pendingHere = p && !state.query ? state.todos.filter((t) => isSnoozed(t) && t.project_id === p.id && t.parent_id == null) : [];
   if (pendingHere.length) parts.push(section("pending", "⏳ Pending", pendingHere.sort((a, b) => a.remind_on.localeCompare(b.remind_on))));
+  const afterHere = p && !state.query ? state.todos.filter((t) => isBlocked(t) && !isSnoozed(t) && t.project_id === p.id && t.parent_id == null) : [];
+  if (afterHere.length) parts.push(section("after", "🔗 Up next — waiting for another task", afterHere.sort((a, b) => a.id - b.id)));
   const below = subTasksEl();
   if (below) parts.push(below);
   if (done.length) parts.push(section("", "Completed", done, { collapsible: true }));
@@ -775,6 +786,10 @@ function todoEl(t, opts = {}) {
       h("button", { class: "meta-btn wait-btn", title: "Stop waiting — back to a normal task", onclick: () => stopWaiting(t) }, "Not pending")),
     isSnoozed(t) && h("span", { class: "wait-chip" }, `⏳ Pending since ${sinceText(t.waiting_since)} · checks in ${fmtDay(t.remind_on)}`),
     isSnoozed(t) && h("button", { class: "meta-btn wait-btn", title: "Stop waiting — back to a normal task", onclick: () => stopWaiting(t) }, "Not pending"),
+    isBlocked(t) && h("button", { class: "meta-btn after-chip", title: "Waiting for this one to be done — click to open it", onclick: () => showTodo(blockerOf(t)) },
+      "🔗 After “", shortTitle(blockerOf(t)), "”"),
+    !t.done && waitersOf(t).length > 0 && h("span", { class: "after-chip next", title: "Done with this? These come back:\n" + waitersOf(t).map((x) => "• " + x.title).join("\n") },
+      waitersOf(t).length === 1 ? `→ then “${shortTitle(waitersOf(t)[0])}”` : `→ then ${waitersOf(t).length} tasks`),
     t.notes && !isOpen && h("span", { title: t.notes }, "📝 Notes"),
     !isOpen && t.images?.length > 0 && thumbsEl(t, 4),
     h("span", { class: "made", title: "Made " + new Date(t.created_at.replace(" ", "T") + "Z").toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) }, "Made " + madeText(t)),
@@ -853,6 +868,25 @@ function editorEl(t) {
     stars.map((x) => h("option", { value: x.id }, `★ ${x.title}` + (x.project_id != null ? ` (${projectById(x.project_id)?.name})` : ""))));
   if (inside) inside.value = t.parent_id == null ? "" : String(t.parent_id);
 
+  // Do after: wait for another open task (same project first). Can't wait for itself or
+  // anything already waiting on it.
+  const waitsOnMe = new Set();
+  for (let more = [t.id]; more.length;) {
+    const next = state.todos.filter((x) => more.includes(x.after_id) && !waitsOnMe.has(x.id)).map((x) => x.id);
+    next.forEach((id) => waitsOnMe.add(id));
+    more = next;
+  }
+  const canWaitFor = state.todos.filter((x) => x.id !== t.id && !waitsOnMe.has(x.id) && (!x.done || x.id === t.after_id) && isLive(x));
+  const here = canWaitFor.filter((x) => x.project_id === t.project_id).sort((a, b) => a.title.localeCompare(b.title));
+  const elsewhere = canWaitFor.filter((x) => x.project_id !== t.project_id).sort((a, b) => a.title.localeCompare(b.title));
+  const optOf = (x) => h("option", { value: x.id }, "🔗 After: " + (x.title.length > 60 ? x.title.slice(0, 60) + "…" : x.title) + (x.done ? " (done)" : ""));
+  const after = !t.done && h("select", { "aria-label": "Do after", title: "Waiting for another task? This one leaves your lists until that one is done",
+    onchange: (e) => save({ after_id: e.target.value || null }) },
+    h("option", { value: "" }, "Not waiting for another task"),
+    here.length > 0 && h("optgroup", { label: projectById(t.project_id)?.name || "Inbox" }, here.map(optOf)),
+    elsewhere.length > 0 && h("optgroup", { label: "Other projects" }, elsewhere.map(optOf)));
+  if (after) after.value = t.after_id == null ? "" : String(t.after_id);
+
   const due = h("input", { type: "date", "aria-label": "Due date", value: t.due_date || "", onchange: (e) => save({ due_date: e.target.value || null }) });
   const repeat = repeatSelect(t.repeat, (v) => save({ repeat: v }));
   // Pending: check back in a while; once pending, the check-in day can be set exactly.
@@ -896,7 +930,7 @@ function editorEl(t) {
       if (files.length) { e.preventDefault(); uploadImages(t, files); }
     } },
     title, notes, images,
-    h("div", { class: "editor-opts" }, seg, proj, sec, inside, due, clearDue, repeat, wait, waitOn),
+    h("div", { class: "editor-opts" }, seg, proj, sec, inside, due, clearDue, repeat, wait, waitOn, after),
     breakdownEl(t),
     h("div", { class: "editor-actions" },
       h("span", { class: "stamp" }, stamp),
@@ -998,7 +1032,7 @@ function renderWaiting(list) {
    a decision — today, a push, done, no date, delete, or skip — and the next one comes up. */
 function planQueue(skipSeen = true) {
   const today = todayISO();
-  const open = state.todos.filter((t) => !t.done && isLive(t) && !(skipSeen && state.planSeen.has(t.id)));
+  const open = state.todos.filter((t) => !t.done && isLive(t) && !isBlocked(t) && !(skipSeen && state.planSeen.has(t.id)));
   const nudges = open.filter(isNudge).sort((a, b) => (a.remind_on || "").localeCompare(b.remind_on || "") || a.id - b.id);
   const overdue = open.filter((t) => !isWaiting(t) && t.due_date && t.due_date < today)
     .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.id - b.id);
@@ -1021,7 +1055,7 @@ const planSkip = (t) => { state.planSeen.add(t.id); renderList(); renderSidebar(
 function renderPlan(list) {
   const queue = planQueue();
   const today = todayISO();
-  const dueToday = state.todos.filter((t) => !t.done && isLive(t) && t.due_date === today).sort(byOpenOrder);
+  const dueToday = state.todos.filter((t) => !t.done && isLive(t) && !isAway(t) && t.due_date === today).sort(byOpenOrder);
   const todayList = section("", "On today's list", dueToday, { hint: "Nothing due today yet." });
   const t = queue[0];
   if (!t) {
@@ -1218,6 +1252,15 @@ function go(view) {
   if ($("#dump-text").value.trim()) previewDump(); // free-form lines default to the page's project
 }
 
+// Jump to a task (from a 🔗 chip): its North Star's or project's page, with it open.
+function showTodo(x) {
+  if (!x) return;
+  go(x.parent_id != null && isStar(todoById(x.parent_id)) ? "n" + x.parent_id : x.project_id != null ? "p" + x.project_id : "inbox");
+  state.openId = x.id;
+  renderList();
+  document.querySelector(`.todo[data-id="${x.id}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
 function toggleOpen(id) {
   // Commit any pending edit in the editor we're leaving before re-rendering.
   document.activeElement?.blur?.();
@@ -1303,11 +1346,14 @@ async function toggleDone(t) {
   renderList();
   await patchTodo(t.id, { done });
   const next = done && t.repeat ? todoById(todoById(t.id)?.repeat_next_id) : null;
-  if (done) toast(next ? `Completed — next one due ${fmtDay(next.due_date)}` : "Completed", { label: "Undo", run: () => patchTodo(t.id, { done: false }) });
+  const freed = done ? waitersOf(t) : [];
+  const upNext = freed.length === 1 ? ` — up next: “${shortTitle(freed[0])}”` : freed.length ? ` — ${freed.length} tasks up next` : "";
+  if (done) toast((next ? `Completed — next one due ${fmtDay(next.due_date)}` : "Completed") + upNext, { label: "Undo", run: () => patchTodo(t.id, { done: false }) });
 }
 
 async function deleteTodo(t) {
   const kids = childrenOf(t.id);
+  const waiters = state.todos.filter((x) => x.after_id === t.id).map((x) => x.id);  // freed now; Undo links them back
   try {
     await api("DELETE", `todos/${t.id}`);
     state.todos = state.todos.filter((x) => x.id !== t.id && x.parent_id !== t.id);
@@ -1329,7 +1375,9 @@ async function deleteTodo(t) {
             image_ids: (t.images || []).map((i) => i.id),
             // Finished ones come back finished, without making their repeat copy a second time.
             done: !!t.done, completed_at: t.completed_at, repeat_next_id: t.repeat_next_id,
+            after_id: todoById(t.after_id) ? t.after_id : null,
           });
+          for (const w of waiters) if (todoById(w)) await api("PATCH", `todos/${w}`, { after_id: restored.id });
           for (const k of kids) {
             await api("POST", "todos", { title: k.title, notes: k.notes, label: k.label, due_date: k.due_date, parent_id: restored.id,
               repeat: k.repeat, waiting_since: k.waiting_since, remind_on: k.remind_on,
@@ -1450,6 +1498,7 @@ function dumpItemEl(it) {
     h("option", { value: "north_star" }, "★ North Star"));
   labelSel.value = label || "";
   return h("div", { class: "dump-item" },
+    it.after_prev && h("span", { class: "after-chip", title: "Starts with “then”: waits for the task above until it's done" }, "🔗 after the one above"),
     h("span", { class: "dump-title" }, it.title),
     labelSel,
     due && h("span", { class: `due ${due.cls}` }, "📅 " + due.text),

@@ -18,6 +18,14 @@ A to-do list app on port **1242** — tasks, projects, and labels.
   **Not pending**. Check-ins also come first in Plan today, show in Day Log's due panel, and
   the sidebar's *Pending* says how many are back to check. Project pages list their pending
   tasks at the bottom.
+- **Do after** (one task waits for another): in a task's editor pick *🔗 After: …* (tasks in
+  the same project first). It leaves your lists, Plan today and Day Log's due panel until the
+  other one is done, then comes back by itself; completing the first says what's up next. The
+  first task shows “→ then …”, the waiting one “🔗 After …” (click to jump to it), and project
+  pages list waiting tasks under *🔗 Up next*. In free-form notes, start a line with
+  **then**, *after that* or `→` to make it wait for the line above (“buy paint” / “then paint
+  the fence”). A task can't wait for itself or for anything already waiting on it, and
+  deleting the first task frees the one waiting (Undo links it back).
 - **Repeating tasks**: pick *🔁 Repeat* in the composer or a task's editor (daily, weekly,
   every 2 weeks, monthly, every 3 or 6 months, yearly, or *Custom…* like “10 days”), or write it in
   free-form notes and Day Log: “pay rent every month on 12/1”, “water plants every other day”,
