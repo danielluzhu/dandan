@@ -54,6 +54,8 @@ async function handlePitch(req, ip) {
   } catch {
     return json({ error: "Expected JSON." }, 400);
   }
+  // `null`, `"text"` or `[]` parse fine but aren't a form; reading fields off them threw.
+  if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Expected JSON." }, 400);
 
   const name = trim(body.name, 120);
   const email = trim(body.email, 200);
@@ -79,6 +81,13 @@ async function handlePitch(req, ip) {
 const server = Bun.serve({
   port: PORT,
   hostname: "0.0.0.0",
+  // The unit doesn't set NODE_ENV, so Bun would otherwise answer an uncaught error with its
+  // development error page — which ships server source and file paths to the visitor.
+  development: false,
+  error(err) {
+    console.error(err);
+    return json({ error: "Something went wrong." }, 500);
+  },
   async fetch(req) {
     const url = new URL(req.url);
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0].trim() || server.requestIP(req)?.address || "unknown";
