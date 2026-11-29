@@ -147,6 +147,7 @@ function journalId(v) {
    Ticked boxes (- [x] …) are to-dos already done. Free prose is left alone. */
 // (Phones type a curly ’ for the apostrophe, so "don’t" counts too.)
 const SENTENCE_RE = /\b(?:i\s+)?(?:really\s+)?(?:need to|have to|gotta|got to|remember to|don['’]?t forget to|should really|todo:?|to-do:?)\s+([^.;\n]+)/gi;
+const NEGATED_RE = /(?:\b(?:not|never|no|dont|didnt|doesnt|wont|cant|shouldnt)|n['’]t)\s+$/i;
 
 export function findTodos(text) {
   const out = [];
@@ -158,6 +159,8 @@ export function findTodos(text) {
     const tagged = line.match(/^(?:[-*•+]\s*)?(?:todo|to-do|to do)\s*[:\-]\s*(.+)$/i);
     if (tagged) { out.push({ text: tagged[1].trim(), done: false }); continue; }
     for (const m of line.matchAll(SENTENCE_RE)) {
+      // "didn't have to wait", "no need to bring anything", "never have to cook": not to-dos.
+      if (NEGATED_RE.test(line.slice(0, m.index))) continue;
       // Cut at a change of thought, and drop end punctuation — an exclamation in a sentence
       // isn't the "!" that marks a to-do urgent.
       const t = m[1].replace(/[,\s]+(?:but|because|since|though|so)\b.*$/i, "").replace(/[\s,!?:]+$/, "").trim();
