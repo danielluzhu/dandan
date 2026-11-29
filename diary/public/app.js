@@ -408,6 +408,7 @@ async function openDay(date) {
   renderEntries();
   loadFound();
   loadDue();
+  loadDone();
   if (!$("#history").hidden) { state.historyFor = null; state.historyDate = null; loadHistory(); }
 }
 
@@ -750,7 +751,7 @@ async function loadFound() {
     const { todos, projects, error } = await api("GET", `entries/${date}/todos`);
     if (date !== state.date) return;
     if (error) return box.replaceChildren(h("div", { class: "warn" }, error));
-    box.replaceChildren(...(todos.length ? todos.map((t) => todoEl(t, projects, () => { loadFound(); loadDue(); }))
+    box.replaceChildren(...(todos.length ? todos.map((t) => todoEl(t, projects, loadTodoPanels))
       : [h("div", { class: "hint" }, "None yet. Write ", h("code", {}, "- [ ] call mom"), ", ", h("code", {}, "todo: …"),
           " or “need to …” in any note and it's added to your to-do list, sorted into the right project. Tick ",
           h("code", {}, "- [x]"), " to mark it done.")]));
@@ -762,9 +763,30 @@ async function loadDue() {
   try {
     const { todos, projects, error } = await api("GET", `due?today=${todayISO()}`);
     if (error) return box.replaceChildren(h("div", { class: "warn" }, error));
-    box.replaceChildren(...(todos.length ? todos.map((t) => todoEl(t, projects, () => { loadDue(); loadFound(); }))
+    box.replaceChildren(...(todos.length ? todos.map((t) => todoEl(t, projects, loadTodoPanels))
       : [h("div", { class: "hint" }, "Nothing due today or overdue.")]));
   } catch (err) { box.replaceChildren(h("div", { class: "warn" }, err.message)); }
+}
+
+// Everything completed on the to-do list on the day being viewed, wherever it was ticked off.
+async function loadDone() {
+  const date = state.date;
+  const box = $("#done");
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const { todos, projects, error } = await api("GET", `done?date=${date}&tz=${encodeURIComponent(tz)}`);
+    if (date !== state.date) return;
+    if (error) return box.replaceChildren(h("div", { class: "warn" }, error));
+    box.replaceChildren(...(todos.length ? todos.map((t) => todoEl(t, projects, loadTodoPanels))
+      : [h("div", { class: "hint" }, date === todayISO() ? "Nothing ticked off yet today." : "Nothing ticked off this day.")]));
+  } catch (err) { box.replaceChildren(h("div", { class: "warn" }, err.message)); }
+}
+
+function loadTodoPanels() {
+  if (state.mode !== "day") return;
+  loadFound();
+  loadDue();
+  loadDone();
 }
 
 /* ---------- AI (Claude) ----------

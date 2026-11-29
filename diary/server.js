@@ -491,6 +491,23 @@ async function api(req, url) {
     } catch (err) { return json({ todos: [], projects: [], error: `Couldn't reach the to-do list: ${err.message}` }); }
   }
 
+  /* Everything ticked off on the to-do list on a day — from Day Log, the to-do list, Plan
+     today, anywhere — by when it was completed, in the page's time zone. */
+  if (resource === "done" && req.method === "GET") {
+    const date = url.searchParams.get("date");
+    if (!DATE_RE.test(date || "")) throw new BadRequest("Pass ?date=YYYY-MM-DD");
+    let tz = url.searchParams.get("tz") || undefined;
+    try { new Intl.DateTimeFormat("en-CA", { timeZone: tz }); } catch { tz = undefined; }
+    const dayOf = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
+    try {
+      const state = await todoApi("GET", "state");
+      const todos = state.todos
+        .filter((t) => t.done && t.completed_at && dayOf.format(new Date(t.completed_at)) === date)
+        .sort((a, b) => a.completed_at.localeCompare(b.completed_at));
+      return json({ todos, projects: state.projects });
+    } catch (err) { return json({ todos: [], projects: [], error: `Couldn't reach the to-do list: ${err.message}` }); }
+  }
+
   // AI (Claude) — only ever on a click; nothing is sent in the background.
   if (resource === "ai" && !arg && req.method === "GET") return json({ enabled: aiEnabled() });
   if (resource === "entries" && arg && sub === "ai-summary" && req.method === "POST") return aiSummary(arg, body.tz);

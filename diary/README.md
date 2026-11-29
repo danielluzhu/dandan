@@ -17,9 +17,11 @@ Remember to / have to / gotta / don't forget to …
   half-typed line never reaches the list.
 - Each day remembers which to-do each line made: saving again never duplicates, editing the
   line renames its to-do, and ticking it (`- [x]`) completes it. Deleting the line leaves the
-  to-do alone.
-- The side panel shows the day's to-dos (tick them off there too) and everything due today or
-  overdue on the to-do list. ☑ *To-do list* in the sidebar opens it.
+  to-do alone, and a to-do deleted on the to-do list stays deleted even if its line is edited.
+- The side panel shows the day's to-dos (tick them off there too), everything due today or
+  overdue on the to-do list, and **Done this day**: every to-do completed that day, wherever it
+  was ticked off (Day Log, the to-do list, Plan today), by your time zone. ☑ *To-do list* in
+  the sidebar opens it.
 - **Long notes fold**: a note over 10 lines shows its first 5 — *Show more ▾* (or clicking into
   it) opens it, *Show less ▴* folds it again. Notes you open stay open as you move around.
 - **Version history** (🕘 History, Alt+H, or *History* on a note), like a Google Doc's: every
