@@ -93,12 +93,24 @@ const server = Bun.serve({
 
     if (path === "index.html") return serveIndex(req);
 
-    const file = Bun.file(PUBLIC_PATH + path);
+    let file = Bun.file(PUBLIC_PATH + path);
+    let vary = null;
+    // Feed photos have a smaller .webp twin (scripts/make-webp.sh); send it when the
+    // browser says it can take it. ~28% fewer bytes, same pixels at display size.
+    if (path.endsWith(".jpg")) {
+      vary = "Accept";
+      if ((req.headers.get("accept") || "").includes("image/webp")) {
+        const webp = Bun.file(PUBLIC_PATH + path.slice(0, -4) + ".webp");
+        // Skip a stale twin if the JPEG was replaced and the script not re-run.
+        if ((await webp.exists()) && webp.lastModified >= file.lastModified) file = webp;
+      }
+    }
     if (await file.exists()) {
       // Photos get replaced under the same filenames, so revalidate rather than
       // pinning a stale copy in the browser for a day.
       const lastModified = new Date(file.lastModified).toUTCString();
-      const headers = { "cache-control": "no-cache", "last-modified": lastModified };
+      const headers = { "cache-control": "no-cache", "last-modified": lastModified, "content-type": file.type };
+      if (vary) headers.vary = vary;
       if (req.headers.get("if-modified-since") === lastModified) {
         return new Response(null, { status: 304, headers });
       }

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "bun run server.js",
-    "dev": "bun --watch server.js"
+    "dev": "bun --watch server.js",
+    "webp": "bash scripts/make-webp.sh"
   }
 }

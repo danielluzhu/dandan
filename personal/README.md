@@ -32,7 +32,9 @@ journalctl -u dz-personal -f
 **Photos** (`public/img/feed/`) were pulled from the public Instagram profile and saved
 locally on purpose: Instagram's CDN URLs are signed and expire in about four days, so
 hot-linking them would have broken the page within a week. To swap or add photos, drop
-JPEGs in that folder and update the `<figure>` list in `public/index.html`. The gallery
+JPEGs in that folder, run `bun run webp` (makes a smaller `.webp` twin of each, which the
+server sends to browsers that accept WebP — keep the `.jpg` URLs in the HTML), and update
+the `<figure>` list in `public/index.html`. The gallery
 is a 4×2 grid — one tall image spanning two rows plus six singles tiles exactly, so keep
 that ratio when changing things.
 
