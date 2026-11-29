@@ -74,6 +74,10 @@ A to-do list app on port **1242** — tasks, projects, and labels.
     into tasks with dates, repeats, urgency and a project; they show in the usual preview, with
     the usual pickers, and nothing is added until you click *Add*. Editing the notes goes back to
     the rules. Undo takes the added tasks back.
+  - **✨ Break down** in a task's editor: Claude suggests 3–7 concrete steps for a vague task.
+    Edit or untick any, then *Add*: they go inside it if it's a North Star (or inside the North
+    Star it's in), otherwise beside it in its project and subsection — or tick *Put them inside
+    this task* to make it a North Star holding them. Undo takes them back.
 - **Day Log ⇄ To-do**: the switch at the top of the sidebar (or `D`) goes to Day Log, the diary on
   port 3030, in the same tab; Day Log has the same switch back.
 - Keys: `N` new task, `/` filter, `Esc` close the editor, `?` (or ⌨ Shortcuts in the sidebar)
@@ -104,6 +108,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now dz-todo
 | POST | `/api/capture` | free-form `{text, notes?, project_id?, default_project_id?, default_due?, today?, choices?, dry?}` → `{items}`; one task per line, “tomorrow”/“friday” count from `today` (else `default_due`, else the server's date), `project_id` takes untagged lines, `choices[i]` (`{project_id?, section_id?, label?}`) overrides line i, `dry` only previews |
 | GET | `/api/ai` | `{enabled}`: whether the Claude helpers are on |
 | POST | `/api/ai/capture` | `{text, today?, project_id?}` → `{items}` like `/api/capture`'s dry run, read by Claude; adds nothing |
+| POST | `/api/ai/breakdown` | `{id}` → `{steps}`: Claude's suggested steps for a task; adds nothing |
 | POST | `/api/classify` | `{text}` → `{project}`: which project some writing falls into, by keywords |
 | GET, POST | `/api/sections` | list / create `{project_id, name}` |
 | PATCH, DELETE | `/api/sections/:id` | `{name}`, `{collapsed}`, or `{move: -1 \| 1}` |

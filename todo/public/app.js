@@ -28,6 +28,7 @@ const state = {
   waitDays: Number(readCollapsed("todo.waitDays")) || 3,  // how long a task stays pending before it asks again
   planSeen: new Set(),  // tasks dealt with (or skipped) in Plan today since the page loaded
   ai: false,            // Claude helpers are on (the server has an API key)
+  breakdown: null,      // ✨ Break down in a task's editor: { id, loading } or { id, steps: [{ title, on }], into }
 };
 
 function readCollapsed(key = "todo.nsCollapsed") {
@@ -896,12 +897,84 @@ function editorEl(t) {
     } },
     title, notes, images,
     h("div", { class: "editor-opts" }, seg, proj, sec, inside, due, clearDue, repeat, wait, waitOn),
+    breakdownEl(t),
     h("div", { class: "editor-actions" },
       h("span", { class: "stamp" }, stamp),
       h("span", { class: "spacer" }),
+      state.ai && !t.done && state.breakdown?.id !== t.id && h("button", { class: "btn ghost small ai-btn", type: "button",
+        title: "Have Claude suggest the steps — you pick which to add", onclick: () => breakDown(t) }, "✨ Break down"),
       h("button", { class: "btn danger ghost small", type: "button", onclick: () => deleteTodo(t) }, "Delete"),
       h("button", { class: "btn small", type: "button", onclick: () => toggleDone(t) }, t.done ? "Mark not done" : "Complete"),
       h("button", { class: "btn primary small", type: "button", onclick: closeEditor }, "Done")));
+}
+
+/* ✨ Break down: Claude suggests the steps for a vague task; you edit, untick and add them.
+   They go inside it when it's a North Star (or inside its North Star), else beside it in its
+   project and subsection — or, ticked, inside it, which makes it a North Star. */
+async function breakDown(t) {
+  document.activeElement?.blur?.();  // save any typing first
+  state.breakdown = { id: t.id, loading: true };
+  renderList();
+  try {
+    const { steps } = await api("POST", "ai/breakdown", { id: t.id });
+    if (state.breakdown?.id !== t.id) return;
+    if (!steps.length) { state.breakdown = null; renderList(); return toast("Claude didn't come up with any steps"); }
+    state.breakdown = { id: t.id, steps: steps.map((title) => ({ title, on: true })), into: false };
+  } catch (err) {
+    state.breakdown = null;
+    fail(err);
+  }
+  renderList();
+}
+
+function breakdownEl(t) {
+  const b = state.breakdown;
+  if (!b || b.id !== t.id) return null;
+  if (b.loading) return h("div", { class: "breakdown" }, h("div", { class: "breakdown-head" }, "✨ Claude is working out the steps…"));
+  const star = isStar(t) ? t : t.parent_id != null ? todoById(t.parent_id) : null;
+  const n = b.steps.filter((x) => x.on && x.title.trim()).length;
+  const addBtn = h("button", { class: "btn primary small", type: "button", disabled: !n, onclick: () => addSteps(t) }, n === 1 ? "Add 1 task" : `Add ${n} tasks`);
+  const recount = () => {
+    const k = b.steps.filter((x) => x.on && x.title.trim()).length;
+    addBtn.disabled = !k;
+    addBtn.textContent = k === 1 ? "Add 1 task" : `Add ${k} tasks`;
+  };
+  return h("div", { class: "breakdown" },
+    h("div", { class: "breakdown-head" }, "✨ Suggested steps — edit or untick any, then add."),
+    b.steps.map((x, i) => h("label", { class: "breakdown-step" },
+      h("input", { type: "checkbox", checked: x.on, "aria-label": `Add step ${i + 1}`, onchange: (e) => { x.on = e.target.checked; recount(); } }),
+      h("input", { type: "text", value: x.title, maxlength: 500, "aria-label": `Step ${i + 1}`, oninput: (e) => { x.title = e.target.value; recount(); } }))),
+    star
+      ? h("div", { class: "breakdown-into" }, `They'll go inside ★ ${star.title}.`)
+      : h("label", { class: "breakdown-into" },
+          h("input", { type: "checkbox", checked: b.into, onchange: (e) => { b.into = e.target.checked; } }),
+          "Put them inside this task (makes it a ★ North Star)"),
+    h("div", { class: "breakdown-actions" }, addBtn,
+      h("button", { class: "btn small", type: "button", onclick: () => { state.breakdown = null; renderList(); } }, "Cancel")));
+}
+
+async function addSteps(t) {
+  const b = state.breakdown;
+  const steps = b.steps.map((x) => x.title.trim()).filter((x, i) => x && b.steps[i].on);
+  const star = isStar(t) ? t : t.parent_id != null ? todoById(t.parent_id) : null;
+  const before = { label: t.label };
+  const made = [];
+  let relabeled = false;
+  try {
+    if (!star && b.into) { await api("PATCH", `todos/${t.id}`, { label: "north_star" }); relabeled = true; }
+    const where = star ? { parent_id: star.id } : b.into ? { parent_id: t.id } : { project_id: t.project_id, section_id: t.section_id };
+    for (const title of steps) made.push(await api("POST", "todos", { title, due_date: t.due_date || todayISO(), ...where }));
+  } catch (err) { fail(err); }
+  state.breakdown = null;
+  await load();
+  if (!made.length) return;
+  toast(`Added ${made.length} step${made.length === 1 ? "" : "s"}`, { label: "Undo", run: async () => {
+    try {
+      for (const k of made) await api("DELETE", `todos/${k.id}`).catch(() => {});
+      if (relabeled) await api("PATCH", `todos/${t.id}`, before);
+      await load();
+    } catch (err) { fail(err); }
+  } });
 }
 
 /* The Pending page: what's back to ask first, then everything still out, soonest first. */

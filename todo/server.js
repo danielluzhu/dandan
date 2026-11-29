@@ -414,8 +414,8 @@ function capture(body) {
 }
 
 /* ---------- Claude ----------
-   Only ever on a click: ✨ Read with Claude (free-form notes the rules can't make sense of).
-   It comes back for you to check before anything is
+   Only ever on a click: ✨ Read with Claude (free-form notes the rules can't make sense of) and
+   ✨ Break down (a vague task into steps). Both come back for you to check before anything is
    added; nothing here writes to the database. Hidden while there's no ANTHROPIC_API_KEY. */
 const ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
 const realISO = (s) => {
@@ -476,12 +476,38 @@ async function aiCapture(body) {
   }).filter(Boolean);
 }
 
+const BREAKDOWN_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["steps"],
+  properties: { steps: { type: "array", items: { type: "string" } } },
+};
+
+async function aiBreakdown(id) {
+  const t = db.query("SELECT * FROM todos WHERE id = ?").get(id);
+  if (!t) return null;
+  const p = t.project_id != null ? db.query("SELECT name, description FROM projects WHERE id = ?").get(t.project_id) : null;
+  const kids = db.query("SELECT title FROM todos WHERE parent_id = ? ORDER BY id").all(id).map((k) => k.title);
+  const out = await ask({
+    system: "You break a vague or big to-do into the concrete next steps that get it done, for someone's personal to-do list. " +
+      "Give 3 to 7 steps in the order they'd be done, each a short action starting with a verb, specific enough to just do. " +
+      "No numbering, no commentary, no steps they've already listed.",
+    prompt: `Task: ${t.title}` + (t.notes.trim() ? `\nNotes: ${t.notes.slice(0, 2000)}` : "") +
+      (p ? `\nProject: ${p.name}${p.description ? ` — ${p.description.slice(0, 300)}` : ""}` : "") +
+      (kids.length ? `\nSteps already listed:\n${kids.map((k) => "- " + k).join("\n")}` : ""),
+    schema: BREAKDOWN_SCHEMA,
+  });
+  return (out.steps || []).map((s) => String(s).trim().replace(/^[-*•\d.)\s]+/, "").slice(0, 500)).filter(Boolean).slice(0, 10);
+}
+
 async function aiApi(req, action, body) {
   if (!action && req.method === "GET") return json({ enabled: aiEnabled() });
   if (req.method !== "POST") return notFound();
   if (!aiEnabled()) return json({ error: "AI is off: add ANTHROPIC_API_KEY to /workspace/.env" }, 503);
   try {
     if (action === "capture") return json({ items: await aiCapture(body) });
+    if (action === "breakdown") {
+      const steps = await aiBreakdown(Number(body.id));
+      return steps ? json({ steps }) : notFound();
+    }
   } catch (err) {
     if (err instanceof BadRequest) throw err;
     return aiErrorResponse(err);
