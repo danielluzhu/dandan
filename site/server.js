@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
+import { migrate, triageInBackground } from "./triage.js";
 
 const PORT = Number(process.env.SITE_PORT || 3001);
 const PUBLIC_DIR = new URL("./public/", import.meta.url);
@@ -22,6 +23,8 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )
 `);
+
+migrate(db);
 
 const insertPitch = db.query(
   `INSERT INTO pitches (name, email, company, link, stage, sector, note)
@@ -77,7 +80,7 @@ async function handlePitch(req, ip) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: "A valid email is required." }, 400);
   if (note.length < 20) return json({ error: "Tell me a little more — at least a couple of sentences." }, 400);
 
-  insertPitch.run({
+  const { lastInsertRowid } = insertPitch.run({
     $name: name,
     $email: email,
     $company: trim(body.company, 160) || null,
@@ -86,6 +89,9 @@ async function handlePitch(req, ip) {
     $sector: trim(body.sector, 60) || null,
     $note: note,
   });
+
+  // Saved first; Claude's read happens after the response and can't affect it.
+  triageInBackground(db, Number(lastInsertRowid));
 
   return json({ ok: true });
 }

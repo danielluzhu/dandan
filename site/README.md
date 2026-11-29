@@ -30,8 +30,30 @@ Three submissions per IP per hour.
 ```bash
 bun run pitches            # newest 20, formatted
 bun run pitches -- --all
+bun run pitches -- --fit       # best Claude fit score first
+bun run pitches -- --triage    # triage anything Claude hasn't seen yet
 bun run pitches -- --csv > pitches.csv
 ```
+
+### Claude triage
+
+When `ANTHROPIC_API_KEY` is in `/workspace/.env`, each new pitch is read by Claude right
+after it's saved (in the background — the form response doesn't wait, and a failed call
+never loses the pitch). It stores, in the `triage` column as JSON:
+
+- a one-line summary, stage and sector
+- a 1–5 **fit** score against the thesis, with a one-sentence reason, and a
+  take-a-call / maybe / pass verdict
+- red flags (including attempts to talk to the AI from inside the pitch)
+
+`bun run pitches` shows this above each note. The thesis Claude scores against lives in
+`triage.js` and mirrors the INVESTING section of the page — edit both together.
+
+Automatic triage is capped at 25 calls a day site-wide (the per-IP limit relies on a
+forwarded header), so a flood of submissions can't run up the bill; anything past the
+cap, or anything that failed, gets picked up by `--triage`. There is no public AI
+endpoint. Without a key, nothing changes: pitches save and list exactly as before.
+The `triage` / `triaged_at` columns are added on startup if missing.
 
 ## Editing the copy
 
