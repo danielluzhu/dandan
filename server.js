@@ -278,12 +278,20 @@ const server = Bun.serve({
       if (/^\/(img\/(recaps\/)?)?[a-z0-9._-]+\.(css|js|png|jpg|jpeg|svg|ico|webp)$/i.test(url.pathname)) {
         const file = Bun.file(new URL("." + url.pathname, PUBLIC_DIR));
         if (await file.exists()) {
-          // Hashed ?v= URLs can be cached hard; anything requested without one must not be,
-          // or an edit to styles.css sits behind a stale copy until the cache expires.
+          // Hashed ?v= URLs can be cached hard. Event photos under img/ are linked without
+          // one and change about never, so a day is fine. Anything else unversioned must
+          // revalidate, or an edit to styles.css sits behind a stale copy — but with a
+          // validator, so revalidating costs a 304 rather than the whole file again.
           const versioned = url.searchParams.has("v");
-          return new Response(file, {
-            headers: { "cache-control": versioned ? "public, max-age=31536000, immutable" : "no-cache" },
-          });
+          const etag = `W/"${file.size.toString(36)}-${Math.floor(file.lastModified).toString(36)}"`;
+          const headers = {
+            "cache-control": versioned ? "public, max-age=31536000, immutable"
+              : url.pathname.startsWith("/img/") ? "public, max-age=86400" : "no-cache",
+            etag,
+            "last-modified": new Date(file.lastModified).toUTCString(),
+          };
+          if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
+          return new Response(file, { headers });
         }
       }
 
