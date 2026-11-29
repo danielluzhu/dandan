@@ -151,8 +151,15 @@ const TRIGGER = String.raw`(?:need to|have to|gotta|got to|remember to|don['’]
 // A to-do runs until the end of the sentence, or until the next to-do starts in the same
 // sentence ("I need to call mom and I have to email Bob" is two).
 const SENTENCE_RE = new RegExp(String.raw`\b(?:i\s+)?(?:really\s+)?${TRIGGER}\s+([^.;\n]+?)` +
-  String.raw`(?=\s*,?\s*(?:\b(?:and|but|also|plus|then)\s+)?(?:\bi\s+)?(?:\balso\s+)?(?:\breally\s+)?\b${TRIGGER}\s|[.;\n]|$)`, "gi");
+  String.raw`(?=\s*,?\s*(?:\b(?:and|but|also|plus|then)\s+){0,2}(?:\bi\s+)?(?:\balso\s+)?(?:\breally\s+)?\b${TRIGGER}\s|[.;\n]|$)`, "gi");
 const NEGATED_RE = /(?:\b(?:not|never|no|dont|didnt|doesnt|wont|cant|shouldnt)|n['’]t)\s+$/i;
+
+// Order words: a to-do after "then" (or "after that", "afterwards") waits for the one before.
+const THEN_WORD = /\b(?:then|after that|afterwards)\b/i;
+const THEN_SPLIT = /\s*,?\s+(?:and\s+)?(?:then|after that)\s+(?=\S)/i;
+const THEN_LEAD = /^(?:(?:and\s+)?then|after that|afterwards)[\s,:]+/i;
+// A "- [ ] then email Bob" line waits for the to-do above it.
+const withThen = (text, done) => (THEN_LEAD.test(text) ? { text: text.replace(THEN_LEAD, ""), done, after: true } : { text, done, after: false });
 
 export function findTodos(text) {
   const out = [];
@@ -160,19 +167,26 @@ export function findTodos(text) {
     const line = raw.trim();
     if (!line) continue;
     const box = line.match(/^(?:(?:[-*•+]|\d{1,3}[.)])\s*)?\[( |x|X)?\]\s*(.+)$/);
-    if (box) { out.push({ text: box[2].trim(), done: !!box[1]?.trim() }); continue; }
+    if (box) { out.push(withThen(box[2].trim(), !!box[1]?.trim())); continue; }
     const tagged = line.match(/^(?:[-*•+]\s*)?(?:todo|to-do|to do)\s*[:\-]\s*(.+)$/i);
-    if (tagged) { out.push({ text: tagged[1].trim(), done: false }); continue; }
+    if (tagged) { out.push(withThen(tagged[1].trim(), false)); continue; }
+    let from = 0;
     for (const m of line.matchAll(SENTENCE_RE)) {
+      // "…then I need to email Bob": waits for the to-do before it.
+      const after = THEN_WORD.test(line.slice(from, m.index));
+      from = m.index + m[0].length;
       // "didn't have to wait", "no need to bring anything", "never have to cook": not to-dos.
       if (NEGATED_RE.test(line.slice(0, m.index))) continue;
       // "my to-do list is long" is about the list, not a task.
       if (/to-?do$/i.test(m[0].slice(0, -m[1].length).trim()) && /^(?:list|lists|app|items?)\b/i.test(m[1])) continue;
-      // Cut at a change of thought, and drop end punctuation — an exclamation in a sentence
-      // isn't the "!" that marks a to-do urgent.
-      const t = m[1].replace(/[,\s]+(?:but|because|since|though|so)\b.*$/i, "").replace(/[\s,!?:]+$/, "").trim();
-      if (/^(?:say|admit|agree|wonder|laugh|wait and see)\b/i.test(t)) continue;  // "I have to say…"
-      if (t && t.split(/\s+/).length <= 14) out.push({ text: t, done: false });
+      // "need to buy paint, then paint the fence": two to-dos, the second after the first.
+      m[1].split(THEN_SPLIT).forEach((part, i) => {
+        // Cut at a change of thought, and drop end punctuation — an exclamation in a sentence
+        // isn't the "!" that marks a to-do urgent.
+        const t = part.replace(/[,\s]+(?:but|because|since|though|so)\b.*$/i, "").replace(/[\s,!?:]+$/, "").trim();
+        if (/^(?:say|admit|agree|wonder|laugh|wait and see)\b/i.test(t)) return;  // "I have to say…"
+        if (t && t.split(/\s+/).length <= 14) out.push({ text: t, done: false, after: i > 0 || after });
+      });
     }
   }
   const seen = new Set();
@@ -228,7 +242,10 @@ async function syncOnce(date, link, today) {
   const byKey = new Map(links.map((l) => [l.key, l]));
   const orphans = links.filter((l) => !found.some((f) => f.key === l.key));
   const errors = [], created = [];
+  let prevTodo = null;  // the to-do the line before made, for "then …" lines to wait for
   for (const f of found) {
+    const before = prevTodo;
+    prevTodo = null;
     try {
       let l = byKey.get(f.key);
       if (!l) {
@@ -246,10 +263,14 @@ async function syncOnce(date, link, today) {
           if (!items[0]?.todo) continue;
           created.push({ title: items[0].todo.title, project: items[0].project_name });
           l = db.query("INSERT INTO links (date, key, todo_id) VALUES (?, ?, ?) RETURNING *").get(date, f.key, items[0].todo.id);
+          // "…then email Bob": waits on the to-do list for the one before it to be done.
+          if (f.after && before != null)
+            await todoApi("PATCH", `todos/${l.todo_id}`, { after_id: before }).catch((e) => { if (e.status !== 400 && e.status !== 404) throw e; });
         }
       }
       // `today` (yours, not the server's UTC date) dates a repeating to-do's next copy.
       if (f.done) await todoApi("PATCH", `todos/${l.todo_id}`, { done: true, today: day }).catch((e) => { if (e.status !== 404) throw e; });
+      prevTodo = l.todo_id;
     } catch (err) {
       errors.push(err.message);
     }

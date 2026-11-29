@@ -16,6 +16,10 @@ Remember to / have to / gotta / don't forget to …
 - Two to-dos in one sentence become two: “I need to call mom and I have to email Bob” makes
   *call mom* and *email Bob* (“buy salt and pepper” stays one). Numbered checkboxes
   (`1. [ ] book dentist`) count like `- [ ]` ones.
+- **“Then” sets the order**: “need to buy paint, then paint the fence”, “Need to book flights.
+  Then I have to pack.”, or a `- [ ] then …` line under another makes the second to-do wait
+  on the to-do list for the first (*Do after*): it stays out of your lists and the due panel
+  until the first is done.
 - A to-do is made once its line is finished (Enter, leaving the box, or leaving the day), so a
   half-typed line never reaches the list.
 - Each day remembers which to-do each line made: saving again never duplicates, editing the
