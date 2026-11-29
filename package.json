@@ -14,5 +14,8 @@
     "build:docs": "bun run scripts/build-docs.js",
     "publish": "bun run scripts/publish.js",
     "recap": "bun run scripts/add-recap.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0"
   }
 }
