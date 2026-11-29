@@ -505,10 +505,25 @@ const server = Bun.serve({
     }
     const path = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\/+/, "");
     if (path.includes("..")) return new Response("Not found", { status: 404 });
-    const file = Bun.file(new URL(path, PUBLIC_DIR));
-    if (!(await file.exists())) return new Response("Not found", { status: 404 });
-    return new Response(file, { headers: { "cache-control": "no-cache" } });
+    return serveStatic(req, path);
   },
 });
+
+/* Static files: gzipped when the browser takes it, with an ETag so a revisit is a 304. Still
+   `no-cache` (always revalidate), so an edited file shows up on the next load. The gzip is made
+   once per file version (its mtime and size). */
+const staticCache = new Map();  // path → { tag, gz }
+async function serveStatic(req, path) {
+  const file = Bun.file(new URL(path, PUBLIC_DIR));
+  if (!(await file.exists())) return new Response("Not found", { status: 404 });
+  const tag = `"${file.lastModified.toString(36)}-${file.size.toString(36)}"`;
+  const headers = { "cache-control": "no-cache", etag: tag, vary: "accept-encoding", "content-type": file.type };
+  if (req.headers.get("if-none-match") === tag) return new Response(null, { status: 304, headers });
+  const text = /^(text\/|application\/(javascript|json)|image\/svg)/.test(file.type);
+  if (!text || !/\bgzip\b/.test(req.headers.get("accept-encoding") || "")) return new Response(file, { headers });
+  let hit = staticCache.get(path);
+  if (hit?.tag !== tag) staticCache.set(path, (hit = { tag, gz: Bun.gzipSync(await file.bytes()) }));
+  return new Response(hit.gz, { headers: { ...headers, "content-encoding": "gzip" } });
+}
 
 console.log(`daily listening on http://localhost:${server.port}`);
