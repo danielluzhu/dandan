@@ -162,7 +162,7 @@ function importFlights(text) {
 
 /* Each day is where you went to sleep: the last flight that landed by then, unless a stay you
    added covers it. Stays end on their end date, or — without one — the day before your next
-   flight leaves. */
+   flight out lands. */
 // Flighty's times are each airport's local time, so they can't be compared across airports
 // (SYD 10:00 → LAX lands 06:00 the same day, before a MEL → SYD that landed at 07:30). Put flights
 // in the order they were flown instead: departure time moved to rough UTC by the airport's
@@ -177,14 +177,20 @@ function rebuildDays(today = localToday()) {
   const flights = db.query("SELECT * FROM flights WHERE canceled = 0 ORDER BY arr_date, id").all()
     .map((f) => ({ ...f, t: flownAt(f) }));
   const stays = db.query("SELECT * FROM stays ORDER BY created_at, id").all();
-  const departures = db.query("SELECT DISTINCT date FROM flights WHERE canceled = 0 ORDER BY date").all().map((r) => r.date);
+  const departures = db.query("SELECT date, MIN(arr_date) AS arr_date FROM flights WHERE canceled = 0 GROUP BY date ORDER BY date").all();
 
   const starts = [...flights.map((f) => f.date), ...stays.map((s) => s.start_date)].sort();
   const rows = [];
   if (starts.length) {
     const ends = [today, ...flights.map((f) => f.arr_date), ...stays.map((s) => s.end_date || s.start_date)].sort();
     const last = ends[ends.length - 1];
-    const stayEnd = (s) => s.end_date || (departures.find((d) => d > s.start_date) ? addDays(departures.find((d) => d > s.start_date), -1) : last);
+    // An open-ended stay lasts until the next flight out lands: through the day it leaves if
+    // that's an overnight flight (you didn't sleep back where you were before the stay).
+    const stayEnd = (s) => {
+      if (s.end_date) return s.end_date;
+      const next = departures.find((f) => f.date > s.start_date);
+      return next ? addDays(next.arr_date, -1) : last;
+    };
     const leaving = new Map();
     for (const f of db.query("SELECT id, date FROM flights WHERE canceled = 0 ORDER BY COALESCE(dep_at, ''), id").all())
       leaving.set(f.date, [...(leaving.get(f.date) || []), f.id]);
