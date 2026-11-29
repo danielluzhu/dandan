@@ -523,7 +523,10 @@ async function api(req, url) {
       const archived = new Set(state.projects.filter((p) => p.archived).map((p) => p.id));
       // Pending tasks stay out until their check-in day, then show up asking if they're still pending.
       const when = (t) => t.waiting_since ? (!t.remind_on || t.remind_on <= today ? t.remind_on || today : null) : t.due_date && t.due_date <= today ? t.due_date : null;
-      const todos = state.todos.filter((t) => !t.done && when(t) && !archived.has(t.project_id)).sort((a, b) => when(a).localeCompare(when(b)));
+      // Tasks waiting for another one ("do after") stay out until that one is done.
+      const open = new Set(state.todos.filter((t) => !t.done).map((t) => t.id));
+      const todos = state.todos.filter((t) => !t.done && when(t) && !archived.has(t.project_id) && !open.has(t.after_id))
+        .sort((a, b) => when(a).localeCompare(when(b)));
       return json({ todos, projects: state.projects });
     } catch (err) { return json({ todos: [], projects: [], error: `Couldn't reach the to-do list: ${err.message}` }); }
   }
