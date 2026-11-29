@@ -49,8 +49,18 @@
             <div class="card-head">
               <label class="field-label" for="summary">The day</label>
               <span class="stamp" id="summary-stamp"></span>
+              <button class="link-btn ai-only" id="ai-summary" title="Claude drafts the day's summary from its notes — you look it over before it's used">✨ Draft from notes</button>
             </div>
             <textarea id="summary" class="summary" spellcheck="true" placeholder="The day in a sentence or two — fill it in whenever."></textarea>
+            <div class="ai-draft" id="ai-draft" hidden>
+              <div class="ai-draft-head"><span class="field-label">✨ Draft</span><span class="stamp">from this day's notes — edit it, then use it or throw it away</span></div>
+              <textarea id="ai-draft-text" class="ai-draft-text" spellcheck="true" aria-label="Drafted summary"></textarea>
+              <div class="ai-draft-actions">
+                <button class="btn small primary" id="ai-use">Use as the summary</button>
+                <button class="btn small" id="ai-redo">Try again</button>
+                <button class="btn small" id="ai-discard">Discard</button>
+              </div>
+            </div>
 
             <div class="notes-head">
               <span class="field-label">Notes</span>

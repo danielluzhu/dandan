@@ -108,6 +108,12 @@ textarea::placeholder { color: var(--faint); }
 .card-head, .notes-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .stamp, .hint-inline { font-size: 12.5px; color: var(--faint); }
 .card-head .stamp { margin-left: auto; }
+/* AI: hidden until the server says Claude is set up. */
+body:not(.ai-on) .ai-only { display: none !important; }
+.ai-draft { margin: 6px 0 4px; padding: 12px 14px; border: 1px dashed var(--accent); border-radius: 12px; background: var(--accent-soft); display: grid; gap: 8px; }
+.ai-draft-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.ai-draft-text { font-size: 16px; line-height: 1.5; min-height: 48px; }
+.ai-draft-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .summary { min-height: 60px; margin-top: 6px; font-size: 20px; line-height: 1.55; }
 .notes-head { margin: 18px 0 6px; padding-top: 16px; border-top: 1px solid var(--line); }
 .notes { display: grid; }

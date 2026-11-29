@@ -398,6 +398,7 @@ async function openDay(date) {
   document.title = `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} · Day Log`;
   $("#sidebar").classList.remove("show");
   setSaved("");
+  hideDraft();
   try {
     const day = await api("GET", `entries/${date}`);
     if (state.date !== date) return;
@@ -766,6 +767,47 @@ async function loadDue() {
   } catch (err) { box.replaceChildren(h("div", { class: "warn" }, err.message)); }
 }
 
+/* ---------- AI (Claude) ----------
+   Shown only once the server has an API key. Nothing is sent to Claude unless you click, and
+   a draft is only ever a suggestion: it goes in the summary when you choose “Use”. */
+async function loadAi() {
+  try { document.body.classList.toggle("ai-on", (await api("GET", "ai")).enabled); } catch {}
+}
+
+let draftFor = null;  // the day the draft on screen is for
+async function draftSummary() {
+  const date = state.date;
+  const btn = $("#ai-summary"), redo = $("#ai-redo");
+  if (btn.disabled) return;
+  btn.disabled = redo.disabled = true;
+  btn.textContent = "✨ Drafting…";
+  try {
+    await saveAll();  // so Claude reads the notes as they are now
+    const { draft } = await api("POST", `entries/${date}/ai-summary`, { tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    if (state.mode !== "day" || state.date !== date) return;
+    draftFor = date;
+    $("#ai-draft").hidden = false;
+    $("#ai-draft-text").value = draft;
+    grow($("#ai-draft-text"));
+  } catch (err) { toast(err.message); }
+  finally { btn.disabled = redo.disabled = false; btn.textContent = "✨ Draft from notes"; }
+}
+function hideDraft() { $("#ai-draft").hidden = true; draftFor = null; }
+$("#ai-summary").addEventListener("click", draftSummary);
+$("#ai-redo").addEventListener("click", draftSummary);
+$("#ai-discard").addEventListener("click", hideDraft);
+$("#ai-draft-text").addEventListener("input", (e) => grow(e.target));
+$("#ai-use").addEventListener("click", () => {
+  const text = $("#ai-draft-text").value.trim();
+  if (draftFor !== state.date || !text) return hideDraft();
+  const el = $("#summary");
+  if (el.value.trim()) toast("Summary replaced — the old one is in History");
+  el.value = text;
+  el.dispatchEvent(new Event("input"));  // saves as if typed
+  hideDraft();
+  el.focus();
+});
+
 /* ---------- navigation ---------- */
 $("#new-journal").addEventListener("click", () => journalDialog());
 $("#prev").addEventListener("click", () => openDay(shift(state.date, -1)));
@@ -808,3 +850,4 @@ else {
   loadProjects().then(() => openDay(start)).then(() => { if (start === todayISO()) [...document.querySelectorAll("#notes textarea")].at(-1)?.focus(); });
 }
 loadEntries();
+loadAi();
