@@ -1,3 +1,4 @@
+import { readdirSync, renameSync, rmSync, watch } from "node:fs";
 import { Database } from "bun:sqlite";
 
 const PORT = Number(process.env.PERSONAL_PORT || 3002);
@@ -10,6 +11,47 @@ let _db = null;
 function eventsDb() {
   if (!_db) _db = new Database(EVENTS_DB, { readonly: true });
   return _db;
+}
+
+/* Every feed JPEG (public/img/feed) gets a .webp twin, so a photo you add or replace needs no step
+   of your own: twins are made at startup, whenever a photo changes (watched), and on the
+   first request for a photo whose twin is missing or older than it. Written to a temp file
+   and renamed, so a half-written twin is never served. */
+const IMG_PATH = PUBLIC_PATH + "img/feed/";
+const converting = new Set();
+async function makeWebp(jpg) {
+  if (converting.has(jpg)) return;
+  converting.add(jpg);
+  const webp = jpg.slice(0, -4) + ".webp", tmp = webp + ".tmp";
+  try {
+    const src = Bun.file(jpg), out = Bun.file(webp);
+    if (!(await src.exists())) return;
+    if ((await out.exists()) && out.lastModified >= src.lastModified) return;
+    const proc = Bun.spawn(["convert", jpg, "-strip", "-quality", "80", "-define", "webp:method=6", "webp:" + tmp], { stderr: "pipe" });
+    if ((await proc.exited) !== 0) throw new Error(await new Response(proc.stderr).text());
+    renameSync(tmp, webp);
+    console.log(`webp: ${webp.slice(PUBLIC_PATH.length)} (${src.size} → ${Bun.file(webp).size} bytes)`);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    console.error(`webp: couldn't convert ${jpg.slice(PUBLIC_PATH.length)}: ${String(err.message || err).trim()}`);
+  } finally {
+    converting.delete(jpg);
+  }
+}
+function allJpegs(dir = IMG_PATH) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? allJpegs(dir + e.name + "/") : e.name.endsWith(".jpg") ?[dir + e.name] : []);
+}
+for (const jpg of allJpegs()) makeWebp(jpg);
+try {
+  const pending = new Map();  // debounce: a copy in progress fires many events
+  watch(IMG_PATH, { recursive: true }, (_event, name) => {
+    if (!name?.endsWith(".jpg")) return;
+    clearTimeout(pending.get(name));
+    pending.set(name, setTimeout(() => { pending.delete(name); makeWebp(IMG_PATH + name); }, 1500));
+  });
+} catch (err) {
+  console.error(`webp: not watching for new photos (${err.message}); they still convert on first request`);
 }
 
 const CATEGORY_LABEL = {
@@ -113,15 +155,15 @@ const server = Bun.serve({
 
     let file = Bun.file(PUBLIC_PATH + path);
     let vary = null;
-    // Feed photos have a smaller .webp twin (scripts/make-webp.sh); send it when the
+    // Photos have a smaller .webp twin, made automatically (see makeWebp); send it when the
     // browser says it can take it. ~28% fewer bytes, same pixels at display size.
     if (path.endsWith(".jpg")) {
       vary = "Accept";
-      if ((req.headers.get("accept") || "").includes("image/webp")) {
-        const webp = Bun.file(PUBLIC_PATH + path.slice(0, -4) + ".webp");
-        // Skip a stale twin if the JPEG was replaced and the script not re-run.
-        if ((await webp.exists()) && webp.lastModified >= file.lastModified) file = webp;
-      }
+      const webp = Bun.file(PUBLIC_PATH + path.slice(0, -4) + ".webp");
+      const fresh = (await webp.exists()) && webp.lastModified >= file.lastModified;
+      // A new or replaced photo gets its twin on its first request; the JPEG goes out meanwhile.
+      if (!fresh && (await file.exists())) makeWebp(PUBLIC_PATH + path);
+      else if (fresh && (req.headers.get("accept") || "").includes("image/webp")) file = webp;
     }
     if (await file.exists()) {
       // Photos get replaced under the same filenames, so revalidate rather than
