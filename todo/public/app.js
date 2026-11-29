@@ -111,6 +111,8 @@ const isLive = (t) => t.project_id == null || !projectById(t.project_id)?.archiv
 // The archived projects to list in the sidebar: each one not already inside another archived one.
 const archivedRoots = () => state.projects.filter((p) => p.archived_at && !projectById(p.parent_id)?.archived);
 const todoById = (id) => state.todos.find((t) => t.id === id);
+// A project's open tasks, as its page shows them: pending ones out until their check-in day.
+const openCount = (pid) => state.todos.filter((t) => t.project_id === pid && !t.done && !isSnoozed(t)).length;
 const childrenOf = (id) => state.todos.filter((t) => t.parent_id === id);
 const isStar = (t) => t && t.label === "north_star" && t.parent_id == null;
 // The North Star whose own page is showing (view "n<id>").
@@ -308,7 +310,7 @@ function projectNav(p, depth, hidden) {
     ? h("span", { class: "p-fold" + (state.pCollapsed.has(p.id) ? " folded" : ""), title: state.pCollapsed.has(p.id) ? "Show sub-projects" : "Hide sub-projects",
         onclick: (e) => { e.stopPropagation(); toggleProjectFold(p.id); } }, "▾")
     : h("span", { class: "p-fold none" });
-  const el = navItem("p" + p.id, h("span", { class: "nav-icon p-icon" }, fold, h("span", { class: "dot", style: `background:${p.color}` })), p.name, p.open_count);
+  const el = navItem("p" + p.id, h("span", { class: "nav-icon p-icon" }, fold, h("span", { class: "dot", style: `background:${p.color}` })), p.name, openCount(p.id));
   el.style.paddingLeft = 10 + depth * 16 + "px";
   el.classList.add("nav-project");
   el.dataset.drop = "project";
@@ -529,7 +531,7 @@ function subProjectsEl() {
   const subs = p && !state.query ? subProjectsOf(p.id).filter((c) => p.archived || !c.archived) : [];
   if (!subs.length) return null;
   const openIn = (id) => {  // open tasks in a project and everything inside it
-    let n = projectById(id)?.open_count || 0;
+    let n = openCount(id);
     for (const c of subProjectsOf(id)) n += openIn(c.id);
     return n;
   };
