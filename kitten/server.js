@@ -216,8 +216,13 @@ Bun.serve({
 async function route(req) {
   const url = new URL(req.url), { pathname } = url;
 
-  if (pathname === "/" || pathname === "/index.html")
-    return new Response(Bun.file(PAGE), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+  // The page arrives with the current state inside, so photos and sign-ups show on first paint
+  // instead of after a second round trip to /api/state.
+  if (pathname === "/" || pathname === "/index.html") {
+    const page = (await Bun.file(PAGE).text()).replace('<script id="app-js">', () =>
+      `<script id="server-state" type="application/json">${JSON.stringify(state()).replace(/</g, "\\u003c")}</script>\n<script id="app-js">`);
+    return new Response(page, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+  }
 
   if (ICONS[pathname])
     return serveFile(req, new URL("." + pathname, import.meta.url).pathname, "public, max-age=86400", ICONS[pathname]);

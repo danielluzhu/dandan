@@ -685,9 +685,12 @@ app.addEventListener('toggle', function(ev){
 }, true);
 document.addEventListener('keydown', function(ev){ if (ev.key === 'Escape' && modal) closeModal(); });
 
+// The server puts the current state into the page; fetch it only if that's missing.
+var pre = document.getElementById('server-state');
+try { if (pre) applyServer(JSON.parse(pre.textContent)); else pre = null; } catch(e){ pre = null; }
 render();
 // Anyone with the link can add, change or remove reservations; refresh so others' changes show up.
-loadState();
+if (!pre) loadState();
 setInterval(function(){ if (!document.hidden && !modal) loadState(); }, 30000);
 document.addEventListener('visibilitychange', function(){ if (!document.hidden && !modal) loadState(); });
 })();
