@@ -176,6 +176,9 @@ async function handleList(req, url) {
       signups: allSignups(),
       flash: url.searchParams.get("flash"),
       error: url.searchParams.get("error"),
+      // A rejected save comes back here with ?add=1 or ?edit=<id>: reopen that form.
+      addOpen: url.searchParams.get("add") === "1",
+      editing: url.searchParams.get("edit"),
     }));
   }
 
