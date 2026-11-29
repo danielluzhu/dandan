@@ -1,10 +1,10 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { db, allSignups, allEvents, upcomingEvents, undatedEvents, pastEvents, addSignup, upsertSignup, updateSignup, deleteSignup, normalizeInstagram, upsertEvent, CATEGORIES } from "./lib/db.js";
+import { db, categoryBySlug, allSignups, allEvents, upcomingEvents, undatedEvents, pastEvents, addSignup, upsertSignup, updateSignup, deleteSignup, normalizeInstagram, upsertEvent, CATEGORIES } from "./lib/db.js";
 import { fetchPartifulEvent } from "./lib/partiful.js";
 import { syncEvents, syncStatus, startAutoSync } from "./lib/sync.js";
 import { signupsCsv, writeSignupsCsv } from "./lib/csv.js";
 import { aiEnabled, aiErrorResponse } from "./lib/claude.js";
-import { draftInvite } from "./lib/ai.js";
+import { draftInvite, suggestEvents } from "./lib/ai.js";
 import { homePage, passwordPage, adminPage, listPage, invitePage, fmtLong } from "./lib/render.js";
 
 const PORT = Number(process.env.PORT || 3000);
@@ -219,6 +219,17 @@ async function handleAdmin(req, url) {
       }
     }
 
+    if (pathname === "/admin/ai/ideas") {
+      try {
+        const ideas = await suggestEvents();
+        return Response.json({
+          ideas: ideas.map((i) => ({ ...i, label: `${categoryBySlug[i.category].emoji} ${categoryBySlug[i.category].label}` })),
+        });
+      } catch (err) {
+        return aiErrorResponse(err);
+      }
+    }
+
     if (pathname === "/admin/sync") {
       const { count, errors } = await syncEvents({ scope: "all", trigger: "manual" });
       const q = errors.length
@@ -249,6 +260,7 @@ async function handleAdmin(req, url) {
       sync: syncStatus(),
       flash: url.searchParams.get("flash"),
       error: url.searchParams.get("error"),
+      ai: aiEnabled(),
     }));
   }
 

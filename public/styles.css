@@ -514,3 +514,17 @@ img { max-width: 100%; display: block; }
 }
 .aidraft input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
 .aidraft__status { color: var(--ink-soft); font-size: .875rem; }
+.ideas { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; gap: .75rem; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
+.ideas__item { border: 1px solid var(--line); border-left: 4px solid var(--c, var(--accent)); border-radius: 12px; padding: .75rem .9rem; background: var(--bg); }
+.ideas__item[data-category="mahjong"] { --c: var(--c-mahjong); }
+.ideas__item[data-category="hikes"] { --c: var(--c-hikes); }
+.ideas__item[data-category="film"] { --c: var(--c-film); }
+.ideas__item[data-category="cabin"] { --c: var(--c-cabin); }
+.ideas__item[data-category="parties"] { --c: var(--c-parties); }
+.ideas__item[data-category="homeless"] { --c: var(--c-homeless); }
+.ideas__item[data-category="dining"] { --c: var(--c-dining); }
+.ideas__item[data-category="tasting"] { --c: var(--c-tasting); }
+.ideas__cat { display: block; font-size: .75rem; color: var(--ink-soft); }
+.ideas__title { display: block; margin: .15rem 0 .35rem; }
+.ideas__pitch, .ideas__why { margin: 0 0 .35rem; font-size: .9rem; }
+.ideas__why { color: var(--ink-soft); font-size: .82rem; margin: 0; }

@@ -235,3 +235,38 @@
     }
   });
 })();
+
+/* ---------- Claude: what to host next ---------- */
+(() => {
+  const form = document.querySelector("[data-ai-ideas]");
+  const list = document.querySelector(".ideas");
+  if (!form || !list) return;
+  const status = form.querySelector(".aidraft__status");
+  const button = form.querySelector("button");
+  const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls, textContent: text });
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    button.disabled = true;
+    status.textContent = "Thinking it over — this takes a little while…";
+    try {
+      const res = await fetch("/admin/ai/ideas", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Failed (${res.status})`);
+      list.replaceChildren(...data.ideas.map((i) => {
+        const li = el("li", "ideas__item");
+        li.dataset.category = i.category;
+        li.append(el("span", "ideas__cat", i.label), el("strong", "ideas__title", i.title),
+                  el("p", "ideas__pitch", i.pitch), el("p", "ideas__why", i.why));
+        return li;
+      }));
+      list.hidden = false;
+      status.textContent = "";
+      button.textContent = "Suggest again";
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+})();

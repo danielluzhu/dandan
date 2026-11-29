@@ -178,6 +178,10 @@ are not rendered and the endpoints answer 503 — until `ANTHROPIC_API_KEY` is s
 site is reachable from outside.
 
 - **Draft with Claude** on `/list/invite` — `POST /admin/ai/invite`
+- **What next?** on `/admin` — `POST /admin/ai/ideas`. Suggests four nights to host, each with a
+  series, a title, a pitch in your voice and the reason for it, from the archive (titles, dates,
+  RSVP counts), what is already planned, and how many people asked for each series. The list goes
+  in as counts per series only — no names, handles or numbers.
 
 `/list` and `/admin` are both behind one password, `ADMIN_PASSWORD` in `.env`. Visiting either
 unlocked shows a password prompt; unlocking one unlocks both, and **Lock** in the header clears it.
