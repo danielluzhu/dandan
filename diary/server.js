@@ -503,7 +503,7 @@ const server = Bun.serve({
     const url = new URL(req.url);
     if (url.pathname.startsWith("/api/")) {
       try {
-        return await api(req, url);
+        return gzipJson(req, await api(req, url));
       } catch (err) {
         if (err instanceof BadRequest) return json({ error: err.message }, 400);
         console.error(err);
@@ -515,6 +515,19 @@ const server = Bun.serve({
     return serveStatic(req, path);
   },
 });
+
+/* API replies over a couple of KB go out gzipped — a day of long notes, the journal page, the
+   sidebar and history are mostly prose and shrink 3–4×. */
+async function gzipJson(req, res) {
+  if (!res.headers.get("content-type")?.startsWith("application/json") || res.headers.has("content-encoding")) return res;
+  if (!/\bgzip\b/.test(req.headers.get("accept-encoding") || "")) return res;
+  const bytes = await res.bytes();
+  const headers = new Headers(res.headers);
+  headers.set("vary", "accept-encoding");
+  if (bytes.length < 2048) return new Response(bytes, { status: res.status, headers });
+  headers.set("content-encoding", "gzip");
+  return new Response(Bun.gzipSync(bytes), { status: res.status, headers });
+}
 
 /* Static files: gzipped when the browser takes it, with an ETag so a revisit is a 304. Still
    `no-cache` (always revalidate), so an edited file shows up on the next load. The gzip is made
