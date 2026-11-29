@@ -62,6 +62,14 @@ if (db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'claim
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+// A real calendar day ('2026-02-31' and '2026-13-01' are not).
+function isDay(d) {
+  if (typeof d !== "string" || !DATE_RE.test(d)) return false;
+  const t = new Date(d + "T00:00:00Z");
+  return !isNaN(t) && t.toISOString().slice(0, 10) === d;
+}
+// Today in San Francisco, like the page.
+const todaySF = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
 const TASK_RE = /^[a-z0-9-]{1,40}$/;
 const PHOTO_RE = /^[a-z0-9_-]+\.(jpe?g|png|webp)$/i;
 const ICONS = {
@@ -222,7 +230,9 @@ Bun.serve({
       const task = String(body.task ?? ""), date = String(body.date ?? "");
       const name = String(body.name ?? "").trim().slice(0, 60);
       if (!name) return json({ error: "name_required" }, 400);
-      if (!TASK_RE.test(task) || !DATE_RE.test(date)) return json({ error: "bad_request" }, 400);
+      if (!TASK_RE.test(task) || !isDay(date)) return json({ error: "bad_request" }, 400);
+      // A sign-off dated in the future would make the chore look done until then for everyone.
+      if (date > todaySF()) return json({ error: "future_date" }, 400);
       db.query("INSERT INTO chores (task, date, name) VALUES (?, ?, ?)").run(task, date, name);
       return json(state());
     }
@@ -237,7 +247,7 @@ Bun.serve({
       const r = await readReservation(req);
       if (r.error) return json({ error: r.error }, 400);
       const dates = Array.isArray(r.dates) ? [...new Set(r.dates)] : [];
-      if (!dates.length || dates.length > 60 || !dates.every((d) => DATE_RE.test(d))) return json({ error: "bad_dates" }, 400);
+      if (!dates.length || dates.length > 60 || !dates.every(isDay)) return json({ error: "bad_dates" }, 400);
       const insert = db.query("INSERT INTO reservations (date, name, time) VALUES (?, ?, ?)");
       db.transaction(() => { for (const d of dates) insert.run(d, r.name, r.time); })();
       return json(state());
