@@ -512,7 +512,7 @@ function commentForm(){
   return '<div class="cform">' +
     '<div class="field"><label for="k_body">' + (to ? 'Reply to ' + esc(to.name) : 'Add a comment') + '</label><textarea id="k_body" maxlength="1000" rows="2"></textarea></div>' +
     '<div class="field"><label for="k_name">Your name</label><input id="k_name" value="' + esc(visitor.name) + '" autocomplete="name" maxlength="60"></div>' +
-    '<div class="actions">' + (to ? '<button class="btn small ghost" id="k_cancel">Cancel reply</button>' : '<span></span>') + '<button class="btn small" id="k_post">' + (to ? 'Reply' : 'Post') + '</button></div></div>';
+    '<div class="actions">' + (to ? '<button class="btn small ghost" id="k_cancel">Cancel reply</button>' : AI ? '<button class="btn small ghost" id="k_draft" title="Claude looks at the photo and drafts a comment you can edit">✨ Draft a note</button>' : '<span></span>') + '<button class="btn small" id="k_post">' + (to ? 'Reply' : 'Post') + '</button></div></div>';
 }
 function commentTree(list, parent){
   return list.filter(function(c){ return c.parent === parent; }).map(function(c){
@@ -600,6 +600,22 @@ function askQuestion(){
     });
 }
 
+// Claude looks at the open photo and drafts a comment for the owners; the sitter edits it and posts.
+function draftNote(){
+  var btn = document.getElementById('k_draft'), n = document.getElementById('k_name'), file = viewing && viewing.file;
+  btn.disabled = true; btn.textContent = 'Looking…';
+  fetch('api/caption', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({photo: file, name: n ? n.value.trim() : visitor.name})})
+    .then(function(r){ return r.json().then(function(j){ return {ok: r.ok, j: j}; }); })
+    .then(function(res){
+      if (!res.ok) throw new Error(res.j && res.j.error);
+      var b = document.getElementById('k_body'); if (!b || !viewing || viewing.file !== file) return;
+      b.value = b.value.trim() ? b.value.trim() + ' ' + res.j.text : res.j.text;
+      b.focus(); b.setSelectionRange(b.value.length, b.value.length);
+    })
+    .catch(function(e){ toast(e.message === 'ai_limit' ? 'That\'s all the drafts for today' : 'Could not draft a note. Try again.'); })
+    .then(function(){ var bt = document.getElementById('k_draft'); if (bt) { bt.disabled = false; bt.textContent = '✨ Draft a note'; } });
+}
+
 function choreForm(id){
   var t = choreTask(id); if (!t) return;
   editing = t;
@@ -640,6 +656,7 @@ app.addEventListener('click', function(ev){
   if (t.hasAttribute('data-reply')) { replyTo = +t.getAttribute('data-reply'); showViewer(true); return; }
   if (id === 'k_cancel') { replyTo = null; showViewer(); return; }
   if (id === 'k_post') { postComment(); return; }
+  if (id === 'k_draft') { draftNote(); return; }
   if (t.hasAttribute('data-uncomment')) {
     var hasKids = COMMENTS.some(function(c){ return c.parent === +t.getAttribute('data-uncomment'); });
     if (!confirm(hasKids ? 'Remove this comment and its replies?' : 'Remove this comment?')) return;

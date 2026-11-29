@@ -108,9 +108,17 @@ const json = (body, status = 200) => Response.json(body, { status });
 const WIDTHS = [240, 480, 720, 960, 1440];
 const making = new Map();
 async function variant(req, dir, f, w, cache) {
+  const webp = /image\/webp/.test(req.headers.get("accept") || "");
+  const out = await makeVariant(dir, f, w, webp);
+  if (!out) return null;
+  const res = await serveFile(req, out, cache, webp ? "image/webp" : "image/jpeg");
+  res.headers.set("Vary", "Accept");
+  return res;
+}
+// Path of the cached copy of dir/f at width w, making it first if needed; null if it can't be made.
+async function makeVariant(dir, f, w, webp) {
   const src = Bun.file(dir + f);
   if (!WIDTHS.includes(w) || !(await src.exists())) return null;
-  const webp = /image\/webp/.test(req.headers.get("accept") || "");
   const out = `${VARIANT_DIR}${f}.${Math.floor(src.lastModified).toString(36)}.${w}.${webp ? "webp" : "jpg"}`;
   if (!(await Bun.file(out).exists())) {
     if (!making.has(out)) making.set(out, (async () => {
@@ -125,9 +133,7 @@ async function variant(req, dir, f, w, cache) {
     })().finally(() => making.delete(out)));
     if (!(await making.get(out))) return null;
   }
-  const res = await serveFile(req, out, cache, webp ? "image/webp" : "image/jpeg");
-  res.headers.set("Vary", "Accept");
-  return res;
+  return out;
 }
 // Drop the cached copies of a removed upload.
 function dropVariants(f) {
@@ -154,13 +160,15 @@ function aiAllowed(ip) {
     return true;
   })();
 }
+// The page's config JSON (kitten names and looks, care instructions).
+async function pageConfig() {
+  const m = /<script id="state" type="application\/json">([\s\S]*?)<\/script>/.exec(await Bun.file(PAGE).text());
+  return m ? JSON.parse(m[1]) : {};
+}
 // The care instructions on the page (the JSON in index.html), minus contact details, plus how
 // recently each chore was signed off. Long digit runs are dropped in case a code ever lands in a note.
 async function careBrief() {
-  const html = await Bun.file(PAGE).text();
-  const m = /<script id="state" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
-  const page = m ? JSON.parse(m[1]) : {};
-  const { contact, ...rest } = page;
+  const { contact, ...rest } = await pageConfig();
   const last = {};
   for (const c of db.query("SELECT task, max(date) AS date FROM chores GROUP BY task").all()) last[c.task] = c.date;
   const brief = {
@@ -356,6 +364,42 @@ ${await careBrief()}
         maxTokens: 1500,
       });
       return json({ answer });
+    } catch (err) {
+      return aiErrorResponse(err);
+    }
+  }
+
+  // Looks at a kitten photo and drafts a short note to the owners; the sitter edits it and posts it as a comment.
+  if (pathname === "/api/caption" && req.method === "POST") {
+    if (!aiEnabled()) return json({ error: "ai_off" }, 503);
+    const b = await req.json().catch(() => ({}));
+    const photo = String(b.photo ?? ""), name = String(b.name ?? "").trim().slice(0, 60);
+    if (!photoExists(photo)) return json({ error: "no_photo" }, 404);
+    if (!aiAllowed(clientIP(req, server))) return json({ error: "ai_limit" }, 429);
+    // A 720px JPEG is plenty for Claude to see what's going on, and far fewer tokens than the original.
+    const small = await makeVariant(UPLOAD_RE.test(photo) ? UPLOAD_DIR : PHOTO_DIR, photo, 720, false);
+    if (!small) return json({ error: "unreadable" }, 400);
+    const page = await pageConfig();
+    const kittens = (page.kittens || []).map((k) => {
+      const first = k.split(" ")[0];
+      return `- ${first}: ${page.bios?.[first.toLowerCase()]?.looks || ""}`;
+    }).join("\n");
+    try {
+      const data = Buffer.from(await Bun.file(small).arrayBuffer()).toString("base64");
+      const text = await ask({
+        system: `A pet sitter is looking after ${page.owners || "the owners"}' kittens and wants to leave a comment on a photo for the owners to read while they're away. Write that comment${name ? `, as ${name}` : ""}.
+- One or two short, warm, specific sentences about what you can actually see: who, what they're doing, their mood. No hashtags, at most one emoji, no sign-off.
+- Name a kitten only when the photo clearly matches its description; otherwise say "the kittens" or "this one".
+- If there are no kittens in the photo, just describe it briefly and kindly.
+The kittens:
+${kittens}`,
+        messages: [{ role: "user", content: [
+          { type: "image", source: { type: "base64", media_type: "image/jpeg", data } },
+          { type: "text", text: "Write the comment." },
+        ] }],
+        maxTokens: 600,
+      });
+      return json({ text: text.slice(0, 1000) });
     } catch (err) {
       return aiErrorResponse(err);
     }
