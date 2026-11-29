@@ -126,6 +126,7 @@ function sniff(b) {
   if (ascii(0, 8) === "\x89PNG\r\n\x1a\n") return "png";
   if (ascii(0, 4) === "RIFF" && ascii(8, 4) === "WEBP") return "webp";
   if (ascii(0, 4) === "GIF8") return "gif";
+  if (ascii(4, 4) === "ftyp" && /^(avif|avis)$/.test(ascii(8, 4))) return "avif";
   if (ascii(4, 4) === "ftyp" && /^(heic|heix|hevc|hevx|mif1|msf1)$/.test(ascii(8, 4))) return "heic";
   return null;
 }
