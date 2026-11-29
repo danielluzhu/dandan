@@ -83,6 +83,10 @@ function photoExists(f) {
 }
 
 const json = (body, status = 200) => Response.json(body, { status });
+// A file name from the URL; a malformed %-escape (e.g. "%E0%A4%A") is just a missing file, not a crash.
+function fileParam(pathname, prefix) {
+  try { return decodeURIComponent(pathname.slice(prefix.length)); } catch { return ""; }
+}
 
 function state() {
   const reservations = db.query("SELECT id, date, name, time FROM reservations ORDER BY date, id").all();
@@ -149,14 +153,14 @@ Bun.serve({
       });
 
     if (pathname.startsWith("/photos/")) {
-      const f = decodeURIComponent(pathname.slice(8));
+      const f = fileParam(pathname, "/photos/");
       if (!PHOTO_RE.test(f)) return new Response("Not found", { status: 404 });
       const file = Bun.file(PHOTO_DIR + f);
       return (await file.exists()) ? new Response(file) : new Response("Not found", { status: 404 });
     }
 
     if (pathname.startsWith("/uploads/")) {
-      const f = decodeURIComponent(pathname.slice(9));
+      const f = fileParam(pathname, "/uploads/");
       if (!UPLOAD_RE.test(f)) return new Response("Not found", { status: 404 });
       const file = Bun.file(UPLOAD_DIR + f);
       return (await file.exists()) ? new Response(file, { headers: { "Content-Type": "image/jpeg" } }) : new Response("Not found", { status: 404 });
