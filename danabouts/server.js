@@ -163,8 +163,19 @@ function importFlights(text) {
 /* Each day is where you went to sleep: the last flight that landed by then, unless a stay you
    added covers it. Stays end on their end date, or — without one — the day before your next
    flight leaves. */
+// Flighty's times are each airport's local time, so they can't be compared across airports
+// (SYD 10:00 → LAX lands 06:00 the same day, before a MEL → SYD that landed at 07:30). Put flights
+// in the order they were flown instead: departure time moved to rough UTC by the airport's
+// longitude (15° an hour) — close enough to order flights a few hours apart.
+function flownAt(f) {
+  const lon = AIRPORTS[f.origin]?.[4] ?? 0;
+  const local = Date.parse((f.dep_at && /T\d{2}:\d{2}/.test(f.dep_at) ? f.dep_at.slice(0, 16) : f.date + "T12:00") + "Z");
+  return local - Math.round(lon / 15) * 3600e3;
+}
+
 function rebuildDays(today = localToday()) {
-  const flights = db.query("SELECT * FROM flights WHERE canceled = 0 ORDER BY arr_date, COALESCE(arr_at, ''), date, id").all();
+  const flights = db.query("SELECT * FROM flights WHERE canceled = 0 ORDER BY arr_date, id").all()
+    .map((f) => ({ ...f, t: flownAt(f) }));
   const stays = db.query("SELECT * FROM stays ORDER BY created_at, id").all();
   const departures = db.query("SELECT DISTINCT date FROM flights WHERE canceled = 0 ORDER BY date").all().map((r) => r.date);
 
@@ -180,10 +191,14 @@ function rebuildDays(today = localToday()) {
 
     // Before anything has landed, you're wherever your first flight leaves from.
     const first = db.query("SELECT origin, date FROM flights WHERE canceled = 0 ORDER BY date, COALESCE(dep_at, ''), id LIMIT 1").get();
-    let i = 0, here = null;
+    let i = 0, here = null, latest = null;
     for (let d = starts[0]; d <= last; d = addDays(d, 1)) {
       if (!here && first && first.date <= d) here = airport(first.origin);
-      while (i < flights.length && flights[i].arr_date <= d) here = airport(flights[i++].dest);
+      // Of the flights landed by today, the one flown last is where you are.
+      let moved = false;
+      for (; i < flights.length && flights[i].arr_date <= d; i++)
+        if (!latest || flights[i].t >= latest.t) { latest = flights[i]; moved = true; }
+      if (moved) here = airport(latest.dest);
       const stay = stays.filter((s) => s.start_date <= d && d <= stayEnd(s)).pop();
       const place = stay ? { code: null, city: stay.city, country: stay.country } : here;
       if (!place) continue;
