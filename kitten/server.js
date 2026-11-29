@@ -1,6 +1,6 @@
 // Kitten sitting sign-up: the page, its photos, and a shared reservation list anyone can edit.
 import { Database } from "bun:sqlite";
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 
 const PORT = Number(process.env.KITTEN_PORT || 3333);
 const PAGE = new URL("./index.html", import.meta.url).pathname;
@@ -9,6 +9,9 @@ const DB_PATH = new URL("../data/kitten.db", import.meta.url).pathname;
 // Photos visitors upload; kept out of git with the rest of data/.
 const UPLOAD_DIR = new URL("../data/kitten-photos/", import.meta.url).pathname;
 mkdirSync(UPLOAD_DIR, { recursive: true });
+// Display-size copies of photos and uploads (see variant()); safe to delete, they're remade on demand.
+const VARIANT_DIR = new URL("../data/kitten-cache/", import.meta.url).pathname;
+mkdirSync(VARIANT_DIR, { recursive: true });
 
 // Rough time of day a sitter plans to come; the page shows these in this order.
 const TIMES = ["Morning", "Midday", "Afternoon", "Evening", "Flexible"];
@@ -91,6 +94,38 @@ function photoExists(f) {
 }
 
 const json = (body, status = 200) => Response.json(body, { status });
+
+// ?w=N on a photo or upload serves a copy at most N pixels wide (WebP when the browser takes it,
+// else JPEG), so a 2000px original isn't downloaded into a 230px card. Made once, then cached.
+const WIDTHS = [240, 480, 720, 960, 1440];
+const making = new Map();
+async function variant(req, dir, f, w, cache) {
+  const src = Bun.file(dir + f);
+  if (!WIDTHS.includes(w) || !(await src.exists())) return null;
+  const webp = /image\/webp/.test(req.headers.get("accept") || "");
+  const out = `${VARIANT_DIR}${f}.${Math.floor(src.lastModified).toString(36)}.${w}.${webp ? "webp" : "jpg"}`;
+  if (!(await Bun.file(out).exists())) {
+    if (!making.has(out)) making.set(out, (async () => {
+      const tmp = `${out}.${process.pid}.tmp`;
+      const fmt = sniff(new Uint8Array(await src.slice(0, 16).arrayBuffer()));
+      if (!fmt) return false;
+      const proc = Bun.spawn(["convert", `${fmt}:${dir + f}[0]`, "-auto-orient", "-resize", `${w}x>`, "-strip", "-quality", "80",
+        ...(webp ? [] : ["-interlace", "JPEG"]), `${webp ? "webp" : "jpeg"}:${tmp}`], { stdout: "ignore", stderr: "ignore" });
+      const ok = (await proc.exited) === 0;
+      if (ok) renameSync(tmp, out); else rmSync(tmp, { force: true });
+      return ok;
+    })().finally(() => making.delete(out)));
+    if (!(await making.get(out))) return null;
+  }
+  const res = await serveFile(req, out, cache, webp ? "image/webp" : "image/jpeg");
+  res.headers.set("Vary", "Accept");
+  return res;
+}
+// Drop the cached copies of a removed upload.
+function dropVariants(f) {
+  const base = f + ".";
+  try { for (const v of readdirSync(VARIANT_DIR)) if (v.startsWith(base)) rmSync(VARIANT_DIR + v, { force: true }); } catch {}
+}
 
 // The page and the JSON API change with every edit, so the browser revalidates each time
 // (cheap: a 304 when nothing changed) and gets the body gzipped, roughly a quarter of the size.
@@ -179,7 +214,7 @@ Bun.serve({
 });
 
 async function route(req) {
-  const { pathname } = new URL(req.url);
+  const url = new URL(req.url), { pathname } = url;
 
   if (pathname === "/" || pathname === "/index.html")
     return new Response(Bun.file(PAGE), { headers: { "Content-Type": "text/html; charset=utf-8" } });
@@ -190,12 +225,16 @@ async function route(req) {
   if (pathname.startsWith("/photos/")) {
     const f = fileParam(pathname, "/photos/");
     if (!PHOTO_RE.test(f)) return new Response("Not found", { status: 404 });
+    const w = Number(url.searchParams.get("w"));
+    if (w) return (await variant(req, PHOTO_DIR, f, w, "public, max-age=86400")) || new Response("Not found", { status: 404 });
     return serveFile(req, PHOTO_DIR + f, "public, max-age=86400");
   }
 
   if (pathname.startsWith("/uploads/")) {
     const f = fileParam(pathname, "/uploads/");
     if (!UPLOAD_RE.test(f)) return new Response("Not found", { status: 404 });
+    const w = Number(url.searchParams.get("w"));
+    if (w) return (await variant(req, UPLOAD_DIR, f, w, "public, max-age=31536000, immutable")) || new Response("Not found", { status: 404 });
     // Upload names are random and never reused, so the bytes behind one never change.
     return serveFile(req, UPLOAD_DIR + f, "public, max-age=31536000, immutable", "image/jpeg");
   }
@@ -217,7 +256,7 @@ async function route(req) {
       const r = await savePhoto(f);
       if (r.error) { failed++; continue; }
       if (slot) for (const old of db.query("SELECT id, file FROM photos WHERE slot = ?").all(slot)) {
-        db.query("DELETE FROM photos WHERE id = ?").run(old.id); rmSync(UPLOAD_DIR + old.file, { force: true });
+        db.query("DELETE FROM photos WHERE id = ?").run(old.id); rmSync(UPLOAD_DIR + old.file, { force: true }); dropVariants(old.file);
         db.query("DELETE FROM comments WHERE photo = ?").run(old.file);
       }
       insert.run(r.file, name, slot);
@@ -228,7 +267,7 @@ async function route(req) {
   if (ph && req.method === "DELETE") {
     const row = db.query("SELECT file FROM photos WHERE id = ?").get(Number(ph[1]));
     if (row) {
-      db.query("DELETE FROM photos WHERE id = ?").run(Number(ph[1])); rmSync(UPLOAD_DIR + row.file, { force: true });
+      db.query("DELETE FROM photos WHERE id = ?").run(Number(ph[1])); rmSync(UPLOAD_DIR + row.file, { force: true }); dropVariants(row.file);
       db.query("DELETE FROM comments WHERE photo = ?").run(row.file);
     }
     return json(state());

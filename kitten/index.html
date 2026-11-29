@@ -326,6 +326,12 @@ function choreStatus(t){
 function dayWord(k){ var d = Math.round((parseDate(todaySF()) - parseDate(k)) / 864e5); return d === 0 ? 'today' : d === 1 ? 'yesterday' : fmtShort(parseDate(k)); }
 function choreTask(id){ var found = null; (S.care || []).forEach(function(c){ (c.tasks || []).forEach(function(t){ if (t.id === id) found = t; }); }); return found; }
 
+// Display-size copies from the server (?w=N), so a phone doesn't download a 2000px original
+// into a 240px card; links to "full size" still go to the original.
+var WIDTHS = [240, 480, 720, 960, 1440];
+var THUMB = '(max-width: 400px) 50vw, 200px', CARD = '(max-width: 559px) calc(100vw - 32px), 360px';
+function pic(src, sizes){ return 'src="' + src + '?w=720" srcset="' + WIDTHS.map(function(w){ return src + '?w=' + w + ' ' + w + 'w'; }).join(', ') + '" sizes="' + sizes + '" decoding="async"'; }
+
 function catSvg(){ return '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 13 5 4l7 5h8l7-5-1 9c2 2 3 5 3 8 0 6-6 9-13 9S3 27 3 21c0-3 1-6 3-8z" fill="var(--ink-soft)" stroke="var(--ink)" stroke-width="1.5" stroke-linejoin="round"/><circle cx="12" cy="18" r="1.5" fill="var(--ink)"/><circle cx="20" cy="18" r="1.5" fill="var(--ink)"/><path d="M14.5 22h3l-1.5 1.5z" fill="var(--ink)"/></svg>'; }
 
 function render(){
@@ -339,10 +345,10 @@ function render(){
 
   if (names.length) {
     h.push('<section><h2>Meet the kittens</h2>');
-    if (PHOTOS.indexOf('all.jpg') >= 0) h.push('<figure class="group"><img src="photos/all.jpg" alt="' + esc(names.join(', ')) + ' together on the bed"></figure>');
+    if (PHOTOS.indexOf('all.jpg') >= 0) h.push('<figure class="group"><img ' + pic('photos/all.jpg', '(max-width: 752px) calc(100vw - 32px), 720px') + ' alt="' + esc(names.join(', ')) + ' together on the bed"></figure>');
     h.push('<div class="kgrid">' + names.map(function(n){
       var parts = n.split(' '), latin = parts.shift(), photo = photoFor(latin), bio = st.bios[latin.toLowerCase()] || {};
-      return '<div class="kcard"><div class="pic">' + (photo ? '<img src="photos/' + esc(photo) + '" alt="' + esc(latin) + '">' : '<div class="ph">' + catSvg() + '<span>Photo coming soon</span></div>') + '</div>' +
+      return '<div class="kcard"><div class="pic">' + (photo ? '<img ' + pic('photos/' + esc(photo), '(max-width: 600px) 240px, 320px') + ' alt="' + esc(latin) + '">' : '<div class="ph">' + catSvg() + '<span>Photo coming soon</span></div>') + '</div>' +
         '<div class="nm"><div class="who"><b>' + esc(latin) + '</b>' + (parts.length ? '<span>' + esc(parts.join(' ')) + '</span>' : '') + '</div>' +
         (bio.looks ? '<p class="looks">' + esc(bio.looks) + '</p>' : '') +
         (bio.likes && bio.likes.length ? '<p class="likes"><span class="k">Note</span> ' + esc(bio.likes.join(', ')) + '</p>' : '') +
@@ -352,9 +358,9 @@ function render(){
     // Dan's photos first (credited to him), then ones visitors uploaded (credited, removable), then the add button.
     var gallery = PHOTOS.filter(function(f){ return /^gallery-/.test(f); }).sort(), galleryUps = UPLOADS.filter(function(u){ return !u.slot; }), count = gallery.length + galleryUps.length;
     h.push('<details class="more" id="moreKittens"' + (galleryOpen ? ' open' : '') + '><summary>Add photos of the kittens <span class="ro">' + count + ' photo' + (count === 1 ? '' : 's') + '</span></summary><div class="gallery">' +
-      gallery.map(function(f){ return '<div class="tile"><a href="photos/' + esc(f) + '" data-view="' + esc(f) + '" data-by="' + esc(firstOwner()) + '"><img src="photos/' + esc(f) + '" alt="The kittens, from ' + esc(firstOwner()) + '" loading="lazy"></a>' + commentBadge(f) + '<span class="by">' + esc(firstOwner()) + '</span></div>'; }).join('') +
+      gallery.map(function(f){ return '<div class="tile"><a href="photos/' + esc(f) + '" data-view="' + esc(f) + '" data-by="' + esc(firstOwner()) + '"><img ' + pic('photos/' + esc(f), THUMB) + ' alt="The kittens, from ' + esc(firstOwner()) + '" loading="lazy"></a>' + commentBadge(f) + '<span class="by">' + esc(firstOwner()) + '</span></div>'; }).join('') +
       galleryUps.map(function(u){
-        return '<div class="tile"><a href="uploads/' + esc(u.file) + '" data-view="' + esc(u.file) + '" data-by="' + esc(u.name) + '"><img src="uploads/' + esc(u.file) + '" alt="The kittens' + (u.name ? ', from ' + esc(u.name) : '') + '" loading="lazy"></a>' + commentBadge(u.file) +
+        return '<div class="tile"><a href="uploads/' + esc(u.file) + '" data-view="' + esc(u.file) + '" data-by="' + esc(u.name) + '"><img ' + pic('uploads/' + esc(u.file), THUMB) + ' alt="The kittens' + (u.name ? ', from ' + esc(u.name) : '') + '" loading="lazy"></a>' + commentBadge(u.file) +
           (u.name ? '<span class="by">' + esc(u.name) + '</span>' : '') + '<button class="rm" data-photo="' + u.id + '" aria-label="Remove this photo" title="Remove">×</button></div>';
       }).join('') +
       '<button class="add-photo" id="addPhotos"' + (uploading ? ' disabled' : '') + '>' + (uploading === true ? 'Uploading…' : '<b>+</b>Add your photos') + '</button>' +
@@ -370,10 +376,10 @@ function render(){
     '<li>Check the feeder, fountain and litter box; refill or empty as needed, and tap <b>Done</b> (<a href="#care">details</a>).</li>' +
     '<li>5 minutes with each kitty: play and pets. Gently touch her belly and paws. The others can wait in the closet if needed.</li>' +
     '<li>Make sure everyone is comfortable in the room. Scan the bedroom for anything knocked over or risky (their jumping improves daily). Lock up; key back in the lockbox.</li></ol>');
-  h.push('<div class="facts"><div class="fact">' + (PHOTOS.indexOf('door.jpg') >= 0 ? '<a class="fact-pic" href="photos/door.jpg" target="_blank" rel="noopener"><img src="photos/door.jpg" alt="The bedroom door: double doors at the top of the stairs" loading="lazy"></a>' : '') + '<span class="k">Getting in</span><span>Upstairs double-door bedroom</span><span>Lockbox on the cabinet by the stairs</span><span class="rec">📹 The bedroom camera records while we\'re away.</span></div>');
+  h.push('<div class="facts"><div class="fact">' + (PHOTOS.indexOf('door.jpg') >= 0 ? '<a class="fact-pic" href="photos/door.jpg" target="_blank" rel="noopener"><img ' + pic('photos/door.jpg', CARD) + ' alt="The bedroom door: double doors at the top of the stairs" loading="lazy"></a>' : '') + '<span class="k">Getting in</span><span>Upstairs double-door bedroom</span><span>Lockbox on the cabinet by the stairs</span><span class="rec">📹 The bedroom camera records while we\'re away.</span></div>');
   // Anyone can add (or replace) a photo of where the vacuum is.
   var vac = UPLOADS.filter(function(u){ return u.slot === 'vacuum'; }).pop();
-  h.push('<div class="fact">' + (vac ? '<div class="fact-pic slot-pic"><a href="uploads/' + esc(vac.file) + '" target="_blank" rel="noopener"><img src="uploads/' + esc(vac.file) + '" alt="Where the vacuum is" loading="lazy"></a>' +
+  h.push('<div class="fact">' + (vac ? '<div class="fact-pic slot-pic"><a href="uploads/' + esc(vac.file) + '" target="_blank" rel="noopener"><img ' + pic('uploads/' + esc(vac.file), CARD) + ' alt="Where the vacuum is" loading="lazy"></a>' +
       (vac.name ? '<span class="by">' + esc(vac.name) + '</span>' : '') + '<button class="rm" data-photo="' + vac.id + '" aria-label="Remove this photo" title="Remove">×</button></div>' : '') +
     '<span class="k">Vacuum</span><span>At the foot of the stairs.</span>' +
     '<button class="btn small ghost slot-add" data-slot="vacuum"' + (uploading ? ' disabled' : '') + '>' + (uploading === 'vacuum' ? 'Uploading…' : vac ? 'Replace photo' : '+ Add a photo') + '</button></div>');
@@ -392,7 +398,7 @@ function render(){
     h.push('<section id="care"><h2>Food, water &amp; litter</h2><div class="care">');
     st.care.forEach(function(c){
       var cp = c.photo || 'care-' + c.title.toLowerCase() + '.jpg';
-      h.push('<div class="care-card">' + (PHOTOS.indexOf(cp) >= 0 ? '<a class="care-pic" href="photos/' + cp + '" target="_blank" rel="noopener"><img src="photos/' + cp + '" alt="' + esc(c.device) + '" loading="lazy"' + (c.photoPos ? ' style="object-position:' + esc(c.photoPos) + '"' : '') + '>' + (c.credit ? '<span class="credit">' + esc(c.credit) + '</span>' : '') + '</a>' : '') + '<div class="care-h"><span class="care-i" aria-hidden="true">' + c.icon + '</span><div><h3>' + esc(c.title) + '</h3><span class="ro">' + esc(c.device) + '</span></div></div>');
+      h.push('<div class="care-card">' + (PHOTOS.indexOf(cp) >= 0 ? '<a class="care-pic" href="photos/' + cp + '" target="_blank" rel="noopener"><img ' + pic('photos/' + esc(cp), CARD) + ' alt="' + esc(c.device) + '" loading="lazy"' + (c.photoPos ? ' style="object-position:' + esc(c.photoPos) + '"' : '') + '>' + (c.credit ? '<span class="credit">' + esc(c.credit) + '</span>' : '') + '</a>' : '') + '<div class="care-h"><span class="care-i" aria-hidden="true">' + c.icon + '</span><div><h3>' + esc(c.title) + '</h3><span class="ro">' + esc(c.device) + '</span></div></div>');
       // Plain facts as a list; tables (the feeding schedule) fold away like the how-to.
       var facts = (c.rows || []).filter(function(r){ return !Array.isArray(r[1]); }), tables = (c.rows || []).filter(function(r){ return Array.isArray(r[1]); });
       if (facts.length) {
@@ -512,7 +518,7 @@ function commentTree(list, parent){
 }
 function viewerHtml(){
   var v = viewing, list = COMMENTS.filter(function(c){ return c.photo === v.file; });
-  return '<a class="big" href="' + esc(v.src) + '" target="_blank" rel="noopener"><img src="' + esc(v.src) + '" alt="The kittens' + (v.by ? ', from ' + esc(v.by) : '') + '"></a>' +
+  return '<a class="big" href="' + esc(v.src) + '" target="_blank" rel="noopener"><img ' + pic(esc(v.src), '(max-width: 672px) calc(100vw - 32px), 640px') + ' alt="The kittens' + (v.by ? ', from ' + esc(v.by) : '') + '"></a>' +
     '<div class="vhead"><span>' + (v.by ? 'From ' + esc(v.by) : '') + '</span><a href="' + esc(v.src) + '" target="_blank" rel="noopener">Full size ↗</a></div>' +
     '<h3>Comments' + (list.length ? ' (' + list.length + ')' : '') + '</h3>' +
     '<div class="comments">' + (list.length ? commentTree(list, null) : '<p class="empty-c">No comments yet. Say something about this one!</p>') + '</div>' +
