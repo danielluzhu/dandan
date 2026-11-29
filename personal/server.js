@@ -46,6 +46,25 @@ const json = (body) =>
     headers: { "content-type": "application/json", "cache-control": "public, max-age=300" },
   });
 
+/* Link-preview scrapers (Instagram, iMessage, Slack) ignore a relative og:image, so the
+   share card had no photo. Make it absolute for whichever host the page was asked on. */
+function originOf(req) {
+  const raw = (req.headers.get("x-forwarded-host") || req.headers.get("host") || "").split(",")[0].trim();
+  const host = /^[\w.\-:\[\]]+$/.test(raw) ? raw : `localhost:${PORT}`;
+  const local = /^(localhost|127\.|0\.0\.0\.0|\[::1\])/.test(host);
+  const fwd = req.headers.get("x-forwarded-proto");
+  const proto = fwd === "http" || fwd === "https" ? fwd : local ? "http" : "https";
+  return `${proto}://${host}`;
+}
+
+async function serveIndex(req) {
+  const file = Bun.file(PUBLIC_PATH + "index.html");
+  const html = (await file.text()).replace(/(<meta property="og:(?:image|url)" content=")\//g, `$1${originOf(req)}/`);
+  return new Response(html, {
+    headers: { "content-type": "text/html;charset=utf-8", "cache-control": "no-cache" },
+  });
+}
+
 const notFound = () => new Response("Not found", { status: 404 });
 
 const server = Bun.serve({
@@ -71,6 +90,8 @@ const server = Bun.serve({
     }
     // Check the decoded path: "%2e%2e%2f" used to slip past this and blow up Bun.file.
     if (path.includes("..") || path.includes("\\") || path.includes("\0")) return notFound();
+
+    if (path === "index.html") return serveIndex(req);
 
     const file = Bun.file(PUBLIC_PATH + path);
     if (await file.exists()) {
