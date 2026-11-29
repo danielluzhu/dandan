@@ -222,8 +222,20 @@ function rebuildDays(today = localToday()) {
   })();
 }
 
-function state(today) {
+// The days table only changes when flights or stays do (or the page's today moves on), so it's
+// rebuilt only then: on a write here, or a commit from another connection (sqlite3 by hand).
+let writes = 0, builtFor = null;
+const dataVersion = db.query("PRAGMA data_version");
+function ensureDays(today) {
+  const key = `${writes}|${dataVersion.get().data_version}|${today}`;
+  if (key === builtFor) return false;
   rebuildDays(today);
+  builtFor = key;
+  return true;
+}
+
+function state(today) {
+  ensureDays(today);
   const flights = db.query("SELECT id, date, airline, flight, origin, dest, dep_at, arr_at, arr_date, canceled, source FROM flights ORDER BY date, COALESCE(dep_at, ''), id").all()
     .map((f) => ({ ...f, from: airport(f.origin), to: airport(f.dest) }));
   const days = db.query("SELECT * FROM days ORDER BY date").all().map((d) => ({ ...d, flights: JSON.parse(d.flights) }));
@@ -262,7 +274,7 @@ async function api(req, url) {
   if (p === "state" && m === "GET") return json(state(today));
   if (p === "where" && m === "GET") {
     const date = url.searchParams.get("date") || today;
-    rebuildDays(today);
+    ensureDays(today);
     const d = db.query("SELECT * FROM days WHERE date = ?").get(date);
     return json(d ? { ...d, flights: JSON.parse(d.flights) } : { date, city: null });
   }
@@ -300,6 +312,8 @@ const server = Bun.serve({
         if (err instanceof BadRequest) return json({ error: err.message }, 400);
         console.error(err);
         return json({ error: "Server error" }, 500);
+      } finally {
+        if (req.method !== "GET") writes++;
       }
     }
 
