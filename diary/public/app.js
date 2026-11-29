@@ -366,8 +366,10 @@ async function deleteNote(t, card) {
   const box = card.parentElement;
   card.remove();
   if (!box.children.length) box.append(noteEl({ id: null, body: "", created_at: null, updated_at: null }, t.date));
-  if (t.note.id == null) return;
+  // Wait for saves in flight first: a just-typed note's first save (or the one the Delete
+  // click's blur starts) may be creating it right now, and it has no id until that's done.
   await queue;
+  if (t.note.id == null) return;
   try {
     await api("DELETE", `notes/${t.note.id}`);
     if (state.day) state.day.notes = state.day.notes.filter((n) => n.id !== t.note.id);
