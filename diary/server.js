@@ -145,7 +145,8 @@ function journalId(v) {
    or when a sentence says so:
      "…long day. Need to clean the toilet tomorrow."  → clean the toilet tomorrow
    Ticked boxes (- [x] …) are to-dos already done. Free prose is left alone. */
-const SENTENCE_RE = /\b(?:i\s+)?(?:really\s+)?(?:need to|have to|gotta|got to|remember to|don'?t forget to|should really|todo:?|to-do:?)\s+([^.;\n]+)/gi;
+// (Phones type a curly ’ for the apostrophe, so "don’t" counts too.)
+const SENTENCE_RE = /\b(?:i\s+)?(?:really\s+)?(?:need to|have to|gotta|got to|remember to|don['’]?t forget to|should really|todo:?|to-do:?)\s+([^.;\n]+)/gi;
 
 export function findTodos(text) {
   const out = [];
