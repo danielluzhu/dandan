@@ -493,7 +493,15 @@ async function api(req, url) {
     if (id === null) {
       if (req.method === "GET") return json(listTodos());
       if (req.method === "POST") {
-        const row = insert("todos", fitSection(fitParent(cleanTodo(body, false), null), null));
+        const fields = fitSection(fitParent(cleanTodo(body, false), null), null);
+        // Undo of a delete brings a finished task back as it was: when it was completed, and
+        // the repeat copy it already made (so it isn't made twice).
+        if (fields.done) {
+          if (typeof body.completed_at === "string" && !isNaN(Date.parse(body.completed_at))) fields.completed_at = body.completed_at;
+          if (body.repeat_next_id != null && db.query("SELECT 1 FROM todos WHERE id = ?").get(Number(body.repeat_next_id)))
+            fields.repeat_next_id = Number(body.repeat_next_id);
+        }
+        const row = insert("todos", fields);
         adoptImages(row.id, body.image_ids);  // Undo of a delete brings its images back
         return json(withImages(row), 201);
       }

@@ -1244,12 +1244,14 @@ async function deleteTodo(t) {
             section_id: projectById(t.project_id) && sectionById(t.section_id) ? t.section_id : null,
             parent_id: isStar(todoById(t.parent_id)) ? t.parent_id : null,
             image_ids: (t.images || []).map((i) => i.id),
+            // Finished ones come back finished, without making their repeat copy a second time.
+            done: !!t.done, completed_at: t.completed_at, repeat_next_id: t.repeat_next_id,
           });
-          if (t.done) await api("PATCH", `todos/${restored.id}`, { done: true });
           for (const k of kids) {
-            const kid = await api("POST", "todos", { title: k.title, notes: k.notes, label: k.label, due_date: k.due_date, parent_id: restored.id,
+            await api("POST", "todos", { title: k.title, notes: k.notes, label: k.label, due_date: k.due_date, parent_id: restored.id,
+              repeat: k.repeat, waiting_since: k.waiting_since, remind_on: k.remind_on,
+              done: !!k.done, completed_at: k.completed_at, repeat_next_id: k.repeat_next_id,
               image_ids: (k.images || []).map((i) => i.id) });
-            if (k.done) await api("PATCH", `todos/${kid.id}`, { done: true });
           }
           await load();
         } catch (err) { fail(err); }
