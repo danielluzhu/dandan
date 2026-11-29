@@ -19,6 +19,22 @@ for (const a of document.querySelectorAll('a[href^="http://localhost:3001"], .js
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
+/* The stored thumbnail is a 112px square — far too small for a ~320px-wide 3:2 card,
+   so it rendered blurry on phones. Partiful's imgix URLs resize on request; ask for
+   600×400 (2× the card) and fall back to the thumbnail for anything else. */
+function cardImage(e) {
+  try {
+    const u = new URL(e.image_url);
+    if (u.hostname.endsWith(".imgix.net")) {
+      u.searchParams.set("w", "600");
+      u.searchParams.set("h", "400");
+      u.searchParams.set("fit", "crop");
+      return u.toString();
+    }
+  } catch {}
+  return e.image_thumb || e.image_url;
+}
+
 async function loadHosting() {
   const tally = document.getElementById("tally");
   const kinds = document.getElementById("kinds");
@@ -56,10 +72,10 @@ async function loadHosting() {
 
   events.innerHTML = data.recent
     .map((e) => {
-      const img = e.image_thumb || e.image_url;
+      const img = cardImage(e);
       const meta = e.going_count ? `${e.going_count} went` : "";
       return `<article class="ev">
-        <img src="${esc(img)}" alt="" loading="lazy" decoding="async">
+        <img src="${esc(img)}" alt="" loading="lazy" decoding="async" width="600" height="400">
         <div class="ev-body">
           <p class="ev-cat">${esc(e.label)}</p>
           <h4 class="ev-title">${esc(e.title || "Untitled")}</h4>
