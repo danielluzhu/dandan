@@ -394,6 +394,8 @@ function render(){
   }
 
   h.push('<section><details class="sec" id="visitSec"' + (secOpen.visitSec ? ' open' : '') + '><summary><h2>What a visit involves</h2></summary><p class="note">20–30 minutes.</p>');
+  // How to get in comes first: it's the first thing a sitter needs.
+  h.push('<div class="facts getting-in"><div class="fact">' + (PHOTOS.indexOf('room.jpg') >= 0 ? '<a class="fact-pic" href="photos/room.jpg" target="_blank" rel="noopener"><img ' + pic('photos/room.jpg', CARD) + ' alt="The zipper door in the temporary wall by the kitchen" loading="lazy"></a>' : '') + '<span class="k">Getting in</span><span>Main floor by the kitchen, behind the temporary wall and zipper door</span><span>Front door: ask Dan or Ellie for the code</span><span class="rec">📹 The camera in their room records while we\'re away.</span></div></div>');
   var lastWet = CHORES.filter(function(c){ return c.task === 'wetfood'; })[0];
   var wetDue = !lastWet || lastWet.date < todaySF();
   h.push('<ol class="steps"><li>Wet food: one can a day, shared by all three, with some boiling water stirred in.<span class="last-fed">Last fed: ' + (lastWet ? esc(dayWord(lastWet.date) + ' by ' + lastWet.name) : 'not yet') +
@@ -401,7 +403,7 @@ function render(){
     '<li>Check the feeder, fountain and litter box; refill or empty as needed, and tap <b>Done</b> (<a href="#care">details</a>).</li>' +
     '<li>5 minutes with each kitty: play and pets. Gently touch her belly and paws.</li>' +
     '<li>Make sure everyone is comfortable in the room. Scan the room for anything knocked over or risky (their jumping improves daily). Zip the door closed behind you, and lock the front door on the way out.</li></ol>');
-  h.push('<div class="facts"><div class="fact">' + (PHOTOS.indexOf('room.jpg') >= 0 ? '<a class="fact-pic" href="photos/room.jpg" target="_blank" rel="noopener"><img ' + pic('photos/room.jpg', CARD) + ' alt="The zipper door in the temporary wall by the kitchen" loading="lazy"></a>' : '') + '<span class="k">Getting in</span><span>Main floor by the kitchen, behind the temporary wall and zipper door</span><span>Front door: ask Dan or Ellie for the code</span><span class="rec">📹 The camera in their room records while we\'re away.</span></div>');
+  h.push('<div class="facts">');
   // Anyone can add (or replace) a photo of where the vacuum is.
   var vac = UPLOADS.filter(function(u){ return u.slot === 'vacuum'; }).pop();
   h.push('<div class="fact">' + (vac ? '<div class="fact-pic slot-pic"><a href="uploads/' + esc(vac.file) + '" target="_blank" rel="noopener"><img ' + pic('uploads/' + esc(vac.file), CARD) + ' alt="Where the vacuum is" loading="lazy"></a>' +
