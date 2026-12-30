@@ -108,15 +108,13 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .care{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem;margin-top:.75rem}
 .care-card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:.9rem 1rem;display:grid;gap:.7rem;align-content:start}
 .care-h{display:flex;gap:.65rem;align-items:center}
-.care-pic{display:block;margin:-.9rem -1rem 0;border-bottom:1px solid var(--line)}
-.care-pic img{display:block;width:100%;aspect-ratio:1;object-fit:cover;object-position:50% 40%}
 .care-card{overflow:hidden}
 @media (max-width:559px){.care{grid-template-columns:1fr}}
-.care-pic img{aspect-ratio:4/3}
-.care-pic{position:relative}
-.care-pic .credit{position:absolute;right:.4rem;bottom:.4rem;background:rgba(0,0,0,.55);color:#fff;font-size:.68rem;padding:.05rem .4rem;border-radius:999px}
 .care-i{font-size:1.5rem;width:2.4rem;height:2.4rem;display:grid;place-items:center;background:var(--ink-soft);border-radius:10px;flex:none}
 .care-h .ro{display:block;line-height:1.3}
+.care-thumb{flex:none;width:4rem;height:4rem;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:#fff}
+.care-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.credit-s{display:block;font-size:.68rem;color:var(--muted);line-height:1.3}
 .care dl{margin:0;display:grid;gap:.15rem;font-size:.92rem}
 .care dt{color:var(--muted);font-size:.85rem}
 .care dd+dt{margin-top:.4rem}
@@ -233,7 +231,7 @@ h2{display:flex;align-items:center;gap:.55rem}
 h2::before{content:"";width:.55rem;height:1.35rem;border-radius:999px;background:linear-gradient(var(--ink),var(--open));flex:none}
 .fact,.care-card,.kcard,.group,details.more,.empty{border-color:var(--line);border-radius:20px;box-shadow:var(--shadow)}
 .fact{padding:1rem 1.1rem}
-.fact-pic,.care-pic{margin-top:-1rem}
+.fact-pic{margin-top:-1rem}
 .fact-pic{margin-left:-1.1rem;margin-right:-1.1rem}
 .fact .k,.care-steps .k{color:var(--ink)}
 .care-i{border-radius:14px;background:linear-gradient(135deg,var(--ink-soft),var(--open-soft))}
@@ -425,7 +423,9 @@ function render(){
     h.push('<section id="care"><h2>Food, water &amp; litter</h2><div class="care">');
     st.care.forEach(function(c){
       var cp = c.photo || 'care-' + c.title.toLowerCase() + '.jpg';
-      h.push('<div class="care-card">' + (PHOTOS.indexOf(cp) >= 0 ? '<a class="care-pic" href="photos/' + cp + '" target="_blank" rel="noopener"><img ' + pic('photos/' + esc(cp), CARD) + ' alt="' + esc(c.device) + '" loading="lazy"' + (c.photoPos ? ' style="object-position:' + esc(c.photoPos) + '"' : '') + '>' + (c.credit ? '<span class="credit">' + esc(c.credit) + '</span>' : '') + '</a>' : '') + '<div class="care-h"><span class="care-i" aria-hidden="true">' + c.icon + '</span><div><h3>' + esc(c.title) + '</h3><span class="ro">' + esc(c.device) + '</span></div></div>');
+      // The device photo is a small thumbnail in the header (tap for full size); the emoji stands in when there's none.
+      var thumb = PHOTOS.indexOf(cp) >= 0 ? '<a class="care-thumb" href="photos/' + esc(cp) + '" target="_blank" rel="noopener" title="' + esc(c.device) + ': full size"><img ' + pic('photos/' + esc(cp), '64px') + ' alt="' + esc(c.device) + '" loading="lazy"' + (c.photoPos ? ' style="object-position:' + esc(c.photoPos) + '"' : '') + '></a>' : '<span class="care-i" aria-hidden="true">' + c.icon + '</span>';
+      h.push('<div class="care-card"><div class="care-h">' + thumb + '<div><h3>' + esc(c.title) + '</h3><span class="ro">' + esc(c.device) + '</span>' + (c.credit && PHOTOS.indexOf(cp) >= 0 ? '<span class="credit-s">' + esc(c.credit) + '</span>' : '') + '</div></div>');
       // Plain facts as a list; tables (the feeding schedule) fold away like the how-to.
       var facts = (c.rows || []).filter(function(r){ return !Array.isArray(r[1]); }), tables = (c.rows || []).filter(function(r){ return Array.isArray(r[1]); });
       if (facts.length) {
