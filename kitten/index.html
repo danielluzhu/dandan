@@ -299,8 +299,9 @@ var replyTo = null;        // comment id the viewer's form is replying to; null 
 var uploading = false;     // true while gallery photos upload, or the slot name (e.g. 'vacuum') being uploaded to
 var photoSlot = '';        // where the file picker's photos go: '' for the gallery, or a slot like 'vacuum'
 var galleryOpen = false;   // the page re-renders often, so remember whether the gallery is expanded
-// ...and whether "What a visit involves" is open: open until this visitor folds it away, then remembered.
-var visitOpen = true; try { visitOpen = localStorage.getItem('kitten-visit-open') !== '0'; } catch(e){}
+// ...and which folding sections are open: each starts open until this visitor folds it away, then is remembered.
+var SECS = {visitSec: 'kitten-visit-open', handlingSec: 'kitten-handling-open'}, secOpen = {};
+Object.keys(SECS).forEach(function(id){ secOpen[id] = true; try { secOpen[id] = localStorage.getItem(SECS[id]) !== '0'; } catch(e){} });
 var careOpen = {};         // ...and which care cards have their how-to open, by title
 var histOpen = {};         // ...and which chore histories are expanded, by task id
 var AI = false;             // whether Claude helpers are on (the server has an API key)
@@ -392,7 +393,7 @@ function render(){
     h.push('</section>');
   }
 
-  h.push('<section><details class="sec" id="visitSec"' + (visitOpen ? ' open' : '') + '><summary><h2>What a visit involves</h2></summary><p class="note">20–30 minutes.</p>');
+  h.push('<section><details class="sec" id="visitSec"' + (secOpen.visitSec ? ' open' : '') + '><summary><h2>What a visit involves</h2></summary><p class="note">20–30 minutes.</p>');
   var lastWet = CHORES.filter(function(c){ return c.task === 'wetfood'; })[0];
   var wetDue = !lastWet || lastWet.date < todaySF();
   h.push('<ol class="steps"><li>Wet food: one can a day, shared by all three, with some boiling water stirred in.<span class="last-fed">Last fed: ' + (lastWet ? esc(dayWord(lastWet.date) + ' by ' + lastWet.name) : 'not yet') +
@@ -412,10 +413,10 @@ function render(){
 
   // How to hold and play with the kittens.
   if (st.handling && st.handling.length) {
-    h.push('<section id="handling"><h2>Holding &amp; playing</h2><div class="facts">' + st.handling.map(function(x){
+    h.push('<section id="handling"><details class="sec" id="handlingSec"' + (secOpen.handlingSec ? ' open' : '') + '><summary><h2>Holding &amp; playing</h2></summary><div class="facts">' + st.handling.map(function(x){
       return '<div class="fact hand"><span class="k">' + x.icon + ' ' + esc(x.title) + '</span><' + (x.ordered ? 'ol' : 'ul') + '>' + x.items.map(function(i){ return '<li>' + esc(i) + '</li>'; }).join('') + '</' + (x.ordered ? 'ol' : 'ul') + '>' +
         (x.note ? '<p class="care-note">' + esc(x.note) + '</p>' : '') + '</div>';
-    }).join('') + '</div></section>');
+    }).join('') + '</div></details></section>');
   }
 
   if (st.care && st.care.length) {
@@ -755,7 +756,7 @@ photoInput.addEventListener('change', function(){
 // 'toggle' doesn't bubble, so listen in the capture phase.
 app.addEventListener('toggle', function(ev){
   if (ev.target.id === 'moreKittens') galleryOpen = ev.target.open;
-  if (ev.target.id === 'visitSec') { visitOpen = ev.target.open; try { localStorage.setItem('kitten-visit-open', visitOpen ? '1' : '0'); } catch(e){} }
+  if (SECS[ev.target.id]) { secOpen[ev.target.id] = ev.target.open; try { localStorage.setItem(SECS[ev.target.id], ev.target.open ? '1' : '0'); } catch(e){} }
   var care = ev.target.getAttribute && ev.target.getAttribute('data-care'); if (care) careOpen[care] = ev.target.open;
   var hist = ev.target.getAttribute && ev.target.getAttribute('data-hist'); if (hist) histOpen[hist] = ev.target.open;
 }, true);
