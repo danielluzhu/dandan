@@ -187,7 +187,7 @@ async function careBrief() {
     ...rest,
     visit: [
       "A visit is 20-30 minutes.",
-      "Wet food: one can for all three, with some boiling water stirred in.",
+      "Wet food (optional): one can for all three, with some boiling water stirred in.",
       "Check the feeder, fountain and litter box; tap Done on the page for what you refill or empty.",
       "5 minutes with each kitty: play, pets, and gently touch her belly and paws.",
       "Check the room for anything knocked over or risky. Zip the door closed and lock the front door on the way out.",
