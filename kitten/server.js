@@ -63,6 +63,18 @@ db.run(`CREATE TABLE IF NOT EXISTS ai_usage (
   n INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day, ip)
 )`);
+// Past seasons (trips). The current one is `trip` in the page config; its rows have season 0.
+// Archiving (archive-season.js) files the current rows under a new row here, read-only from then on.
+db.run(`CREATE TABLE IF NOT EXISTS seasons (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  start TEXT NOT NULL,            -- 'YYYY-MM-DD'
+  end TEXT NOT NULL,
+  archived_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
+// Slot photos (where the vacuum is) aren't about one trip, so they stay season 0 for good.
+for (const t of ["reservations", "chores", "photos", "comments"])
+  if (!db.query(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = 'season'`).get())
+    db.run(`ALTER TABLE ${t} ADD COLUMN season INTEGER NOT NULL DEFAULT 0`);
 // The first version allowed one sitter per day in `claims`; carry those over once.
 if (db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'claims'").get()) {
   db.transaction(() => {
@@ -96,7 +108,7 @@ function deleteThread(id) {
 }
 // Whether a photo can be commented on: one of Dan's gallery photos, or a visitor's upload.
 function photoExists(f) {
-  if (UPLOAD_RE.test(f)) return !!db.query("SELECT 1 FROM photos WHERE file = ?").get(f);
+  if (UPLOAD_RE.test(f)) return !!db.query("SELECT 1 FROM photos WHERE file = ? AND season = 0").get(f);
   if (!PHOTO_RE.test(f) || !/^gallery-/.test(f)) return false;
   try { return readdirSync(PHOTO_DIR).includes(f); } catch { return false; }
 }
@@ -170,7 +182,7 @@ async function pageConfig() {
 async function careBrief() {
   const { contact, ...rest } = await pageConfig();
   const last = {};
-  for (const c of db.query("SELECT task, max(date) AS date FROM chores GROUP BY task").all()) last[c.task] = c.date;
+  for (const c of db.query("SELECT task, max(date) AS date FROM chores WHERE season = 0 GROUP BY task").all()) last[c.task] = c.date;
   const brief = {
     ...rest,
     visit: [
@@ -215,14 +227,24 @@ function fileParam(pathname, prefix) {
   try { return decodeURIComponent(pathname.slice(prefix.length)); } catch { return ""; }
 }
 
-function state() {
-  const reservations = db.query("SELECT id, date, name, time FROM reservations ORDER BY date, id").all();
+// Everything the page shows for one season: 0 is the current one, anything else a past one
+// (read-only, with its own dates). Slot photos are shared by every season.
+function state(season = 0) {
+  const reservations = db.query("SELECT id, date, name, time FROM reservations WHERE season = ? ORDER BY date, id").all(season);
   let photos = [];
   try { photos = readdirSync(PHOTO_DIR).filter((f) => PHOTO_RE.test(f)); } catch {}
-  const uploads = db.query("SELECT id, file, name, slot FROM photos ORDER BY id").all();
-  const chores = db.query("SELECT id, task, date, name FROM chores ORDER BY date DESC, id DESC").all();
-  const comments = db.query("SELECT id, photo, parent, name, body, created_at FROM comments ORDER BY id").all();
-  return { reservations, times: TIMES, photos, uploads, chores, comments, ai: aiEnabled() };
+  const uploads = db.query("SELECT id, file, name, slot FROM photos WHERE season = ? OR slot != '' ORDER BY id").all(season);
+  const chores = db.query("SELECT id, task, date, name FROM chores WHERE season = ? ORDER BY date DESC, id DESC").all(season);
+  const comments = db.query("SELECT id, photo, parent, name, body, created_at FROM comments WHERE season = ? ORDER BY id").all(season);
+  const seasons = db.query("SELECT id, start, end FROM seasons ORDER BY start DESC").all();
+  const past = season ? seasons.find((s) => s.id === season) : null;
+  return { reservations, times: TIMES, photos, uploads, chores, comments, seasons,
+    ...(past ? { season: past.id, trip: { start: past.start, end: past.end } } : {}), ai: !past && aiEnabled() };
+}
+// ?season=N from the URL: a past season's id, or 0 (current) for anything else.
+function seasonParam(url) {
+  const n = Number(url.searchParams.get("season"));
+  return Number.isInteger(n) && n > 0 && db.query("SELECT 1 FROM seasons WHERE id = ?").get(n) ? n : 0;
 }
 
 // Validates a reservation body; returns { name, time } or an error code.
@@ -280,7 +302,7 @@ async function route(req, server) {
   // instead of after a second round trip to /api/state.
   if (pathname === "/" || pathname === "/index.html") {
     const page = (await Bun.file(PAGE).text()).replace('<script id="app-js">', () =>
-      `<script id="server-state" type="application/json">${JSON.stringify(state()).replace(/</g, "\\u003c")}</script>\n<script id="app-js">`);
+      `<script id="server-state" type="application/json">${JSON.stringify(state(seasonParam(url))).replace(/</g, "\\u003c")}</script>\n<script id="app-js">`);
     return new Response(page, { headers: { "Content-Type": "text/html; charset=utf-8" } });
   }
 
@@ -304,7 +326,7 @@ async function route(req, server) {
     return serveFile(req, UPLOAD_DIR + f, "public, max-age=31536000, immutable", "image/jpeg");
   }
 
-  if (pathname === "/api/state" && req.method === "GET") return json(state());
+  if (pathname === "/api/state" && req.method === "GET") return json(state(seasonParam(url)));
 
   // Anyone can add photos of the kittens (up to 10 at a time) and remove uploaded ones.
   // A slot photo (one per slot) replaces the previous one.
@@ -320,7 +342,7 @@ async function route(req, server) {
     for (const f of files) {
       const r = await savePhoto(f);
       if (r.error) { failed++; continue; }
-      if (slot) for (const old of db.query("SELECT id, file FROM photos WHERE slot = ?").all(slot)) {
+      if (slot) for (const old of db.query("SELECT id, file FROM photos WHERE slot = ? AND season = 0").all(slot)) {
         db.query("DELETE FROM photos WHERE id = ?").run(old.id); rmSync(UPLOAD_DIR + old.file, { force: true }); dropVariants(old.file);
         db.query("DELETE FROM comments WHERE photo = ?").run(old.file);
       }
@@ -330,7 +352,7 @@ async function route(req, server) {
   }
   const ph = /^\/api\/photos\/(\d+)$/.exec(pathname);
   if (ph && req.method === "DELETE") {
-    const row = db.query("SELECT file FROM photos WHERE id = ?").get(Number(ph[1]));
+    const row = db.query("SELECT file FROM photos WHERE id = ? AND season = 0").get(Number(ph[1]));
     if (row) {
       db.query("DELETE FROM photos WHERE id = ?").run(Number(ph[1])); rmSync(UPLOAD_DIR + row.file, { force: true }); dropVariants(row.file);
       db.query("DELETE FROM comments WHERE photo = ?").run(row.file);
@@ -413,13 +435,16 @@ ${kittens}`,
     if (!name) return json({ error: "name_required" }, 400);
     if (!text) return json({ error: "body_required" }, 400);
     if (!photoExists(photo)) return json({ error: "no_photo", ...state() }, 404);
-    if (parent !== null && !db.query("SELECT 1 FROM comments WHERE id = ? AND photo = ?").get(parent, photo))
+    if (parent !== null && !db.query("SELECT 1 FROM comments WHERE id = ? AND photo = ? AND season = 0").get(parent, photo))
       return json({ error: "gone", ...state() }, 404);
     db.query("INSERT INTO comments (photo, parent, name, body) VALUES (?, ?, ?, ?)").run(photo, parent, name, text);
     return json(state());
   }
   const cm = /^\/api\/comments\/(\d+)$/.exec(pathname);
-  if (cm && req.method === "DELETE") { deleteThread(Number(cm[1])); return json(state()); }
+  if (cm && req.method === "DELETE") {
+    if (db.query("SELECT 1 FROM comments WHERE id = ? AND season = 0").get(Number(cm[1]))) deleteThread(Number(cm[1]));
+    return json(state());
+  }
 
   // Sign off a chore as done on a given day; anyone can remove a sign-off made by mistake.
   if (pathname === "/api/chores" && req.method === "POST") {
@@ -435,7 +460,7 @@ ${kittens}`,
   }
   const ch = /^\/api\/chores\/(\d+)$/.exec(pathname);
   if (ch && req.method === "DELETE") {
-    db.query("DELETE FROM chores WHERE id = ?").run(Number(ch[1]));
+    db.query("DELETE FROM chores WHERE id = ? AND season = 0").run(Number(ch[1]));
     return json(state());
   }
 
@@ -447,7 +472,7 @@ ${kittens}`,
     if (!dates.length || dates.length > 60 || !dates.every(isDay)) return json({ error: "bad_dates" }, 400);
     // Skip days this person already has (picking a covered day again, a resent request).
     const insert = db.query(`INSERT INTO reservations (date, name, time) SELECT ?1, ?2, ?3
-      WHERE NOT EXISTS (SELECT 1 FROM reservations WHERE date = ?1 AND lower(name) = lower(?2))`);
+      WHERE NOT EXISTS (SELECT 1 FROM reservations WHERE date = ?1 AND lower(name) = lower(?2) AND season = 0)`);
     db.transaction(() => { for (const d of dates) insert.run(d, r.name, r.time); })();
     return json(state());
   }
@@ -456,13 +481,13 @@ ${kittens}`,
   if (m) {
     const id = Number(m[1]);
     if (req.method === "DELETE") {
-      db.query("DELETE FROM reservations WHERE id = ?").run(id);
+      db.query("DELETE FROM reservations WHERE id = ? AND season = 0").run(id);
       return json(state());
     }
     if (req.method === "PUT") {
       const r = await readReservation(req);
       if (r.error) return json({ error: r.error }, 400);
-      const res = db.query("UPDATE reservations SET name = ?, time = ?, updated_at = datetime('now') WHERE id = ?").run(r.name, r.time, id);
+      const res = db.query("UPDATE reservations SET name = ?, time = ?, updated_at = datetime('now') WHERE id = ? AND season = 0").run(r.name, r.time, id);
       if (!res.changes) return json({ error: "gone", ...state() }, 404);
       return json(state());
     }
