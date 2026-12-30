@@ -454,7 +454,7 @@ function render(){
     var first = ds[0], last = ds[ds.length - 1], todayKey = todaySF();
     var from = new Date(first); from.setDate(from.getDate() - from.getDay());
     var to = new Date(last); to.setDate(to.getDate() + 6 - to.getDay());
-    var months = MONTHS[first.getMonth()] + (first.getMonth() !== last.getMonth() ? ' – ' + MONTHS[last.getMonth()] : '') + ' ' + last.getFullYear();
+    var months = MONTHS[first.getMonth()] + (first.getFullYear() !== last.getFullYear() ? ' ' + first.getFullYear() : '') + (first.getMonth() !== last.getMonth() ? ' – ' + MONTHS[last.getMonth()] : '') + ' ' + last.getFullYear();
     h.push('<div class="cal-title">' + months + '</div>');
     h.push('<div class="cal-head" aria-hidden="true">' + DOW.map(function(w){ return '<span>' + w + '</span>'; }).join('') + '</div><div class="cal">');
     for (var d = new Date(from); d <= to; d.setDate(d.getDate() + 1)) {
