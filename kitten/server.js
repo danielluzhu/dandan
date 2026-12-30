@@ -189,7 +189,7 @@ async function careBrief() {
       "A visit is 20-30 minutes.",
       "Wet food: one can a day, shared by all three.",
       "Check the feeder, fountain and litter box; refill or empty as needed, and tap Done on the page.",
-      "5 minutes with each kitty: play and pets. Gently touch her belly and paws. The others can wait in the closet if needed.",
+      "5 minutes with each kitty: play and pets. Gently touch her belly and paws.",
       "Make sure everyone is comfortable in the room. Scan the room for anything knocked over or risky. Lock up; key back in the lockbox.",
       "The vacuum is at the foot of the stairs. The kittens' room is on the main floor by the kitchen, behind the temporary wall and zipper door. The camera in their room records while the owners are away.",
     ],
